@@ -1,0 +1,58 @@
+.trigger.MuiIconButton-root {
+  color: #303234;
+}
+
+.dialogHeader {
+  min-height: 38px;
+  margin-bottom: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.dialogHeader h2 {
+  color: #25272a;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.languageGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px 8px;
+}
+
+.languageOption {
+  min-height: 40px;
+  padding: 6px 9px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: #fff;
+  color: #25272a;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.languageOption:hover {
+  background: #f7f4fd;
+  color: #5624d0;
+}
+
+.languageOption.selected {
+  border-color: #9c84cc;
+  color: #5624d0;
+  font-weight: 700;
+}
+
+@media (max-width: 520px) {
+  .languageGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .languageOption {
+    white-space: normal;
+  }
+}

@@ -1,0 +1,30 @@
+.marketingOptIn {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  color: #42464a;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.marketingOptIn input {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  margin-top: 1px;
+  accent-color: #6c2bd9;
+}
+
+.legalCopy {
+  margin-top: 22px;
+  color: #51555a;
+  font-size: 11px;
+  line-height: 1.6;
+  text-align: center;
+}
+
+.legalCopy span {
+  color: #5624d0;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

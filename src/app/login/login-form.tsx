@@ -1,0 +1,133 @@
+"use client";
+
+import { FormEvent, useState } from "react";
+import Link from "next/link";
+import SocialAuthButtons from "../../components/social-auth-buttons";
+import styles from "./login.module.css";
+import { useLanguage } from "../../i18n/language-provider";
+
+type LoginStep = "email" | "password";
+
+export default function LoginForm() {
+  const { t } = useLanguage();
+  const [step, setStep] = useState<LoginStep>("email");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [message, setMessage] = useState("");
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setMessage("");
+
+    if (step === "email") {
+      setStep("password");
+      return;
+    }
+
+    setMessage(t("loginUnavailable"));
+  };
+
+  const notifyUnavailable = (provider: string) => {
+    setMessage(t("providerUnavailable").replace("{provider}", provider));
+  };
+
+  return (
+    <div className={styles.formContent}>
+      <form className={styles.form} onSubmit={handleSubmit}>
+        {step === "email" ? (
+          <label className={styles.field}>
+            <span>{t("email")}</span>
+            <input
+              type="email"
+              name="email"
+              autoComplete="email"
+              placeholder={t("emailPlaceholder")}
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              required
+            />
+          </label>
+        ) : (
+          <>
+            <div className={styles.emailSummary}>
+              <span>{email}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setStep("email");
+                  setMessage("");
+                }}
+              >
+                {t("changeEmail")}
+              </button>
+            </div>
+            <label className={styles.field}>
+              <span>{t("password")}</span>
+              <div className={styles.passwordInput}>
+                <input
+                  type={showPassword ? "text" : "password"}
+                  name="password"
+                  autoComplete="current-password"
+                  placeholder={t("passwordPlaceholder")}
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  required
+                />
+                <button
+                  type="button"
+                  className={styles.showPassword}
+                  onClick={() => setShowPassword((visible) => !visible)}
+                  aria-label={showPassword ? t("hidePassword") : t("showPassword")}
+                >
+                  {showPassword ? t("hidePassword") : t("showPassword")}
+                </button>
+              </div>
+            </label>
+            <button
+              className={styles.forgotPassword}
+              type="button"
+              onClick={() => setMessage(t("passwordRecoveryUnavailable"))}
+            >
+              {t("forgotPassword")}
+            </button>
+          </>
+        )}
+
+        <button className={styles.submitButton} type="submit">
+          {step === "email" ? t("continue") : t("loginAction")}
+        </button>
+      </form>
+
+      <div className={styles.separator}>
+        <span />
+        <p>{t("otherLogin")}</p>
+        <span />
+      </div>
+
+      <SocialAuthButtons action="login" onUnavailable={notifyUnavailable} />
+
+      {message && (
+        <p className={styles.statusMessage} role="status">
+          {message}
+        </p>
+      )}
+
+      <div className={styles.accountLinks}>
+        <p>
+          {t("noAccount")}{" "}
+          <Link href="/signup">
+            {t("register")}
+          </Link>
+        </p>
+        <button
+          className={styles.organizationButton}
+          type="button"
+          onClick={() => setMessage(t("orgUnavailable"))}
+        >
+          {t("orgLogin")}
+        </button>
+      </div>
+    </div>
+  );
+}
