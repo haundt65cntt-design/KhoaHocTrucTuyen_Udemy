@@ -34,3 +34,16 @@ You can check out [the Next.js GitHub repository](https://github.com/vercel/next
 The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+
+## Instructor and admin workspace
+
+The management interface is available at `/instructor/dashboard` and
+`/admin/dashboard`. It includes course authoring and review, student progress,
+earnings, user and category management, orders, coupons, refunds, reviews,
+reports, and platform settings.
+
+These pages currently use sample data from `src/management/management-data.ts`.
+Changes are held in shared client-side memory while navigating and reset on
+reload. They are a frontend prototype; production data, authentication,
+authorization, file uploads, and payment/refund operations still need to be
+connected to the application APIs.
