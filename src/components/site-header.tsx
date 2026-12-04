@@ -142,7 +142,8 @@ export default function SiteHeader({
           ) : (
             <>
               <a href="#teach">{t("udemyBusiness")}</a>
-              <a href="#teach">{t("teaching")}</a>
+              <Link href="/instructor/courses">Giảng viên</Link>
+
             </>
           )}
         </nav>
