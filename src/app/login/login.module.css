@@ -359,6 +359,10 @@
 
 .submitButton {
   min-height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   border: 0;
   border-radius: 4px;
   background: #6c2bd9;
@@ -371,6 +375,27 @@
 
 .submitButton:hover {
   background: #5120b1;
+}
+
+.submitButton:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
+
+.loadingSpinner {
+  width: 15px;
+  height: 15px;
+  display: inline-block;
+  border: 2px solid rgba(255, 255, 255, 0.45);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: auth-spinner 0.7s linear infinite;
+}
+
+@keyframes auth-spinner {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .separator {
@@ -418,6 +443,11 @@
   background: #faf7ff;
 }
 
+.socialButton:disabled {
+  cursor: wait;
+  opacity: 0.55;
+}
+
 .socialButton svg {
   width: 24px;
   height: 24px;
@@ -433,6 +463,18 @@
   font-size: 12px;
   line-height: 1.5;
   text-align: center;
+}
+
+.statusMessage[data-status="error"] {
+  border: 1px solid #e8b4b4;
+  background: #fff1f1;
+  color: #8b1e1e;
+}
+
+.statusMessage[data-status="info"] {
+  border: 1px solid #e2d7f6;
+  background: #f7f3ff;
+  color: #4d267f;
 }
 
 .accountLinks {
@@ -544,5 +586,9 @@
   .socialButton,
   .submitButton {
     transition: none;
+  }
+
+  .loadingSpinner {
+    animation: none;
   }
 }

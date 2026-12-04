@@ -5,11 +5,13 @@ import { useLanguage } from "../i18n/language-provider";
 
 type SocialAuthButtonsProps = {
   action: "login" | "signup";
+  disabled?: boolean;
   onUnavailable: (provider: string) => void;
 };
 
 export default function SocialAuthButtons({
   action,
+  disabled = false,
   onUnavailable,
 }: SocialAuthButtonsProps) {
   const { t } = useLanguage();
@@ -20,6 +22,7 @@ export default function SocialAuthButtons({
       <button
         className={styles.socialButton}
         type="button"
+        disabled={disabled}
         aria-label={`${actionLabel} ${t("with")} Google`}
         onClick={() => onUnavailable("Google")}
       >
@@ -45,6 +48,7 @@ export default function SocialAuthButtons({
       <button
         className={styles.socialButton}
         type="button"
+        disabled={disabled}
         aria-label={`${actionLabel} ${t("with")} Facebook`}
         onClick={() => onUnavailable("Facebook")}
       >
@@ -59,6 +63,7 @@ export default function SocialAuthButtons({
       <button
         className={styles.socialButton}
         type="button"
+        disabled={disabled}
         aria-label={`${actionLabel} ${t("with")} Apple`}
         onClick={() => onUnavailable("Apple")}
       >

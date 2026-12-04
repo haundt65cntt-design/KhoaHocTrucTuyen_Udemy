@@ -1,0 +1,264 @@
+.content {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+}
+
+.actions {
+  width: min(100%, 980px);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+.actions a {
+  color: #5624d0;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.actions button {
+  min-height: 42px;
+  padding: 0 16px;
+  border: 0;
+  background: #5624d0;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.certificate {
+  width: min(100%, 980px);
+  min-height: 570px;
+  padding: 16px;
+  border: 1px solid #c39b47;
+  background:
+    radial-gradient(ellipse at center, rgba(255, 255, 255, 0.96), rgba(255, 250, 235, 0.96)),
+    #fffaf0;
+  box-shadow: 0 8px 26px rgba(28, 29, 31, 0.12);
+  text-align: center;
+}
+
+.frame {
+  min-height: 536px;
+  padding: 38px 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid #c39b47;
+  outline: 1px solid #e3d1a7;
+  outline-offset: -8px;
+}
+
+.brand {
+  color: #2d2f31;
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: -0.6px;
+}
+
+.brand span {
+  color: #a435f0;
+}
+
+.eyebrow {
+  margin-top: 32px;
+  color: #8a5a00;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+}
+
+.intro {
+  margin-top: 16px;
+  color: #4b4f52;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 18px;
+  font-style: italic;
+}
+
+.recipient {
+  max-width: 90%;
+  margin-top: 10px;
+  color: #1c1d1f;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: clamp(30px, 5vw, 48px);
+  font-weight: 500;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.description {
+  margin-top: 14px;
+  color: #4b4f52;
+  font-size: 14px;
+}
+
+.courseTitle {
+  max-width: 760px;
+  margin-top: 8px;
+  color: #5624d0;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: clamp(22px, 3.2vw, 32px);
+  line-height: 1.3;
+}
+
+.instructor {
+  margin-top: 10px;
+  color: #4b4f52;
+  font-size: 13px;
+}
+
+.rule {
+  width: min(70%, 440px);
+  height: 1px;
+  margin: 24px auto 16px;
+  background: #c39b47;
+}
+
+.certificateMeta {
+  width: min(100%, 560px);
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.certificateMeta p {
+  display: grid;
+  gap: 5px;
+  text-align: left;
+}
+
+.certificateMeta span {
+  color: #6a6f73;
+  font-size: 10px;
+  text-transform: uppercase;
+}
+
+.certificateMeta strong {
+  color: #1c1d1f;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.demoStamp {
+  margin-top: 22px;
+  color: #8b1e1e;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.downloadNote {
+  max-width: 980px;
+  color: #6a6f73;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.status,
+.error {
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.status {
+  color: #6a6f73;
+}
+
+.error {
+  padding: 12px;
+  border: 1px solid #e8b4b4;
+  background: #fff1f1;
+  color: #8b1e1e;
+}
+
+.locked {
+  padding: 26px;
+  display: grid;
+  justify-items: start;
+  gap: 14px;
+  border: 1px solid #d1d7dc;
+}
+
+.locked h2 {
+  font-size: 20px;
+}
+
+.locked p {
+  color: #6a6f73;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.primaryLink {
+  min-height: 44px;
+  padding: 0 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #5624d0;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+@page {
+  size: A4 landscape;
+  margin: 12mm;
+}
+
+@media print {
+  .content {
+    display: block;
+  }
+
+  .actions,
+  .downloadNote {
+    display: none;
+  }
+
+  .certificate {
+    width: 100%;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+  }
+
+  .frame {
+    min-height: 175mm;
+    padding: 14mm;
+  }
+}
+
+@media (max-width: 620px) {
+  .actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .certificate {
+    min-height: 0;
+    padding: 8px;
+  }
+
+  .frame {
+    min-height: 480px;
+    padding: 30px 16px;
+  }
+
+  .certificateMeta {
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .certificateMeta p {
+    text-align: center;
+  }
+}

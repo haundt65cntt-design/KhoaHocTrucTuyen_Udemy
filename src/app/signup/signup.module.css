@@ -28,3 +28,35 @@
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+
+.verificationHint {
+  margin: 0;
+  color: #42464a;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.verificationActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 20px;
+}
+
+.textButton {
+  border: 0;
+  padding: 4px;
+  background: transparent;
+  color: #5624d0;
+  font: inherit;
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.textButton:disabled {
+  color: #6a6f73;
+  text-decoration: none;
+  cursor: default;
+}

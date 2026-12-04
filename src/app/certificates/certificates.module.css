@@ -1,0 +1,120 @@
+.list {
+  display: grid;
+  gap: 14px;
+}
+
+.card {
+  min-width: 0;
+  padding: 18px;
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  border: 1px solid #d1d7dc;
+  background: #fff;
+}
+
+.icon {
+  width: 52px;
+  height: 52px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #fff4d6;
+  color: #8a5a00;
+}
+
+.icon :global(.MuiSvgIcon-root) {
+  font-size: 30px;
+}
+
+.details p,
+.details span {
+  color: #6a6f73;
+  font-size: 12px;
+}
+
+.details h2 {
+  margin: 4px 0;
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+.viewLink,
+.primaryLink {
+  min-height: 42px;
+  padding: 0 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #5624d0;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.viewLink:hover,
+.primaryLink:hover {
+  background: #401b9c;
+}
+
+.empty {
+  padding: 36px 24px;
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  border: 1px solid #d1d7dc;
+  text-align: center;
+}
+
+.empty > :global(.MuiSvgIcon-root) {
+  color: #8a5a00;
+  font-size: 48px;
+}
+
+.empty h2 {
+  font-size: 20px;
+}
+
+.empty p {
+  max-width: 520px;
+  color: #6a6f73;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.status,
+.error {
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.status {
+  color: #6a6f73;
+}
+
+.error {
+  padding: 12px;
+  border: 1px solid #e8b4b4;
+  background: #fff1f1;
+  color: #8b1e1e;
+}
+
+@media (max-width: 600px) {
+  .card {
+    grid-template-columns: 44px minmax(0, 1fr);
+    gap: 12px;
+    padding: 14px;
+  }
+
+  .icon {
+    width: 44px;
+    height: 44px;
+  }
+
+  .viewLink {
+    grid-column: 2;
+    justify-self: start;
+  }
+}

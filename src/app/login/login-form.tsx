@@ -2,33 +2,53 @@
 
 import { FormEvent, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import SocialAuthButtons from "../../components/social-auth-buttons";
 import styles from "./login.module.css";
 import { useLanguage } from "../../i18n/language-provider";
+import { AuthApiError, submitAuthRequest } from "../../lib/auth-api";
 
 type LoginStep = "email" | "password";
 
 export default function LoginForm() {
   const { t } = useLanguage();
+  const router = useRouter();
   const [step, setStep] = useState<LoginStep>("email");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [message, setMessage] = useState("");
+  const [messageType, setMessageType] = useState<"error" | "info">("error");
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setMessage("");
+    setMessageType("error");
 
     if (step === "email") {
       setStep("password");
       return;
     }
 
-    setMessage(t("loginUnavailable"));
+    setIsSubmitting(true);
+    try {
+      await submitAuthRequest("login", { email, password });
+      router.replace("/");
+      router.refresh();
+    } catch (error) {
+      if (error instanceof AuthApiError && error.code === "INVALID_CREDENTIALS") {
+        setMessage(t("authInvalidCredentials"));
+      } else {
+        setMessage(t("authServerError"));
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const notifyUnavailable = (provider: string) => {
+    setMessageType("info");
     setMessage(t("providerUnavailable").replace("{provider}", provider));
   };
 
@@ -87,15 +107,30 @@ export default function LoginForm() {
             <button
               className={styles.forgotPassword}
               type="button"
-              onClick={() => setMessage(t("passwordRecoveryUnavailable"))}
+              onClick={() => {
+                setMessageType("info");
+                setMessage(t("passwordRecoveryUnavailable"));
+              }}
             >
               {t("forgotPassword")}
             </button>
           </>
         )}
 
-        <button className={styles.submitButton} type="submit">
-          {step === "email" ? t("continue") : t("loginAction")}
+        <button
+          className={styles.submitButton}
+          type="submit"
+          disabled={isSubmitting}
+          aria-busy={isSubmitting}
+        >
+          {isSubmitting && (
+            <span className={styles.loadingSpinner} aria-hidden="true" />
+          )}
+          {isSubmitting
+            ? t("authWorking")
+            : step === "email"
+              ? t("continue")
+              : t("loginAction")}
         </button>
       </form>
 
@@ -105,10 +140,18 @@ export default function LoginForm() {
         <span />
       </div>
 
-      <SocialAuthButtons action="login" onUnavailable={notifyUnavailable} />
+      <SocialAuthButtons
+        action="login"
+        disabled={isSubmitting}
+        onUnavailable={notifyUnavailable}
+      />
 
       {message && (
-        <p className={styles.statusMessage} role="status">
+        <p
+          className={styles.statusMessage}
+          data-status={messageType}
+          role={messageType === "error" ? "alert" : "status"}
+        >
           {message}
         </p>
       )}
@@ -123,7 +166,10 @@ export default function LoginForm() {
         <button
           className={styles.organizationButton}
           type="button"
-          onClick={() => setMessage(t("orgUnavailable"))}
+          onClick={() => {
+            setMessageType("info");
+            setMessage(t("orgUnavailable"));
+          }}
         >
           {t("orgLogin")}
         </button>

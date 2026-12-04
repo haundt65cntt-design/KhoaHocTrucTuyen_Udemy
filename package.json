@@ -2,8 +2,14 @@
   "name": "web-udemy",
   "version": "0.1.0",
   "private": true,
+  "workspaces": [
+    "backend"
+  ],
   "scripts": {
     "dev": "next dev",
+    "dev:backend": "npm run start:dev --workspace backend",
+    "build:backend": "npm run build --workspace backend",
+    "test:backend": "npm test --workspace backend",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
