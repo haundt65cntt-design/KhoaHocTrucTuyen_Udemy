@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+
 import {
   Box,
   Button,
@@ -23,6 +24,7 @@ import {
   Edit as EditIcon,
   Delete as DeleteIcon,
   Search as SearchIcon,
+  Visibility as VisibilityIcon,
 } from "@mui/icons-material";
 import Link from "next/link";
 
@@ -66,13 +68,48 @@ export default function InstructorCoursesPage() {
   const [courses, setCourses] = useState<Course[]>(initialCourses);
   const [searchTerm, setSearchTerm] = useState("");
 
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("instructor_created_courses");
+      if (!raw) return;
+      const savedCourses = JSON.parse(raw);
+      if (!Array.isArray(savedCourses) || savedCourses.length === 0) return;
+
+      setCourses((prev) => {
+        const existingIds = new Set(prev.map((item) => String(item.id)));
+        const uniqueNew = savedCourses.filter(
+          (item) => item && !existingIds.has(String(item.id))
+        );
+        return [...uniqueNew, ...prev];
+      });
+    } catch (err) {
+      console.error("Không đọc được khóa học từ localStorage:", err);
+    }
+  }, []);
+
   const filteredCourses = courses.filter((course) =>
     course.title.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
   const handleDelete = (id: string) => {
     if (confirm("Bạn có chắc chắn muốn xóa khóa học này không?")) {
-      setCourses(courses.filter((c) => c.id !== id));
+      setCourses((prev) => prev.filter((c) => c.id !== id));
+      try {
+        const raw = localStorage.getItem("instructor_created_courses");
+        if (raw) {
+          const savedCourses = JSON.parse(raw);
+          if (Array.isArray(savedCourses)) {
+            localStorage.setItem(
+              "instructor_created_courses",
+              JSON.stringify(
+                savedCourses.filter((c) => String(c.id) !== String(id))
+              )
+            );
+          }
+        }
+      } catch (err) {
+        console.error("Lỗi khi xóa khóa học khỏi localStorage:", err);
+      }
     }
   };
 
@@ -88,9 +125,9 @@ export default function InstructorCoursesPage() {
         }}
       >
         <Box>
-        <Typography variant="h4" sx={{ fontWeight: "bold" }}>
-                Quản lý Khóa học
-        </Typography>
+          <Typography variant="h4" sx={{ fontWeight: "bold" }}>
+            Quản lý Khóa học
+          </Typography>
 
           <Typography variant="body2" color="text.secondary">
             Tạo, chỉnh sửa và quản lý các khóa học giảng dạy của bạn
@@ -146,7 +183,21 @@ export default function InstructorCoursesPage() {
               filteredCourses.map((course) => (
                 <TableRow key={course.id} hover>
                   <TableCell component="th" scope="row" sx={{ fontWeight: 500 }}>
-                    {course.title}
+                    <Typography
+                      component={Link}
+                      href={`/courses/${course.id}`}
+                      sx={{
+                        textDecoration: "none",
+                        color: "inherit",
+                        fontWeight: 500,
+                        "&:hover": {
+                          color: "primary.main",
+                          textDecoration: "underline",
+                        },
+                      }}
+                    >
+                      {course.title}
+                    </Typography>
                   </TableCell>
                   <TableCell>{course.category}</TableCell>
                   <TableCell>
@@ -165,6 +216,14 @@ export default function InstructorCoursesPage() {
                     )}
                   </TableCell>
                   <TableCell align="right">
+                    <IconButton
+                      color="default"
+                      component={Link}
+                      href={`/courses/${course.id}`}
+                      title="Xem khóa học"
+                    >
+                      <VisibilityIcon />
+                    </IconButton>
                     <IconButton
                       color="primary"
                       component={Link}
