@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
@@ -13,7 +13,11 @@ import LanguagePicker from "./language-picker";
 import { useLanguage } from "../i18n/language-provider";
 import { categories } from "../lib/course-catalog";
 import { useProfileStore } from "../lib/use-profile-store";
-import type { AuthUser } from "../lib/auth-api";
+import {
+  AuthUser,
+  getCurrentUser,
+  logoutAuthRequest,
+} from "../lib/auth-api";
 
 type AuthStatus = "loading" | "signed-in" | "signed-out" | "error";
 
@@ -22,7 +26,7 @@ type SiteHeaderProps = {
   onQueryChange: (query: string) => void;
   selectedCategory: string;
   onSelectCategory: (category: string) => void;
-  auth: {
+  auth?: {
     user: AuthUser | null;
     status: AuthStatus;
     error: "session" | "logout" | null;
@@ -46,6 +50,72 @@ export default function SiteHeader({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
 
+  // State dự phòng khi trang cha không truyền prop auth (ví dụ: /courses, /cart)
+  const [internalUser, setInternalUser] = useState<AuthUser | null>(null);
+  const [internalStatus, setInternalStatus] = useState<AuthStatus>("loading");
+  const [internalError, setInternalError] = useState<"session" | "logout" | null>(null);
+  const [internalLoggingOut, setInternalLoggingOut] = useState(false);
+
+  const refreshInternalSession = useCallback(async () => {
+    setInternalStatus("loading");
+    setInternalError(null);
+    try {
+      const user = await getCurrentUser();
+      setInternalUser(user);
+      setInternalStatus(user ? "signed-in" : "signed-out");
+    } catch {
+      setInternalUser(null);
+      setInternalStatus("error");
+      setInternalError("session");
+    }
+  }, []);
+
+  const handleInternalLogout = async (): Promise<boolean> => {
+    setInternalLoggingOut(true);
+    setInternalError(null);
+    try {
+      await logoutAuthRequest();
+      setInternalUser(null);
+      setInternalStatus("signed-out");
+      return true;
+    } catch {
+      setInternalError("logout");
+      return false;
+    } finally {
+      setInternalLoggingOut(false);
+    }
+  };
+
+  useEffect(() => {
+    if (auth) return;
+    let isMounted = true;
+    getCurrentUser()
+      .then((user) => {
+        if (!isMounted) return;
+        setInternalUser(user);
+        setInternalStatus(user ? "signed-in" : "signed-out");
+      })
+      .catch(() => {
+        if (!isMounted) return;
+        setInternalUser(null);
+        setInternalStatus("error");
+        setInternalError("session");
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [auth]);
+
+  const effectiveAuth = auth ?? {
+    user: internalUser,
+    status: internalStatus,
+    error: internalError,
+    isLoggingOut: internalLoggingOut,
+    onLogout: handleInternalLogout,
+    onRetrySession: () => void refreshInternalSession(),
+  };
+
   const selectMenuCategory = (category: string) => {
     onSelectCategory(category);
     setCategoryMenuOpen(false);
@@ -54,11 +124,13 @@ export default function SiteHeader({
   };
 
   const handleLogout = async () => {
-    if (await auth.onLogout()) {
+    if (await effectiveAuth.onLogout()) {
       setProfileMenuOpen(false);
     }
   };
-  const displayName = profile?.displayName.trim() || auth.user?.name || "";
+
+  const displayName =
+    profile?.displayName.trim() || effectiveAuth.user?.name || "";
 
   return (
     <>
@@ -66,7 +138,7 @@ export default function SiteHeader({
         <div className="promo-banner" role="region" aria-label={t("promoLead")}>
           <p className="promo-text">
             <strong>{t("promoLead")}</strong>{" "}
-            <a href="#courses">{t("promoHighlight")}</a> {t("promoTail")}
+            <Link href="/courses">{t("promoHighlight")}</Link> {t("promoTail")}
           </p>
           <IconButton
             className="promo-close"
@@ -80,10 +152,10 @@ export default function SiteHeader({
       )}
 
       <header className="site-header">
-        <a className="brand" href="#" aria-label="Udemy trang chủ">
+        <Link className="brand" href="/" aria-label="Udemy trang chủ">
           <span className="brand-caret" aria-hidden="true">^</span>
           udemy
-        </a>
+        </Link>
         <div className="category-menu">
           <button
             className="explore-link category-menu-trigger"
@@ -110,10 +182,10 @@ export default function SiteHeader({
             </div>
           )}
         </div>
-        {auth.status !== "loading" && !auth.user && (
-          <a className="explore-link header-signup-link" href="/signup">
+        {effectiveAuth.status !== "loading" && !effectiveAuth.user && (
+          <Link className="explore-link header-signup-link" href="/signup">
             {t("signup")}
-          </a>
+          </Link>
         )}
         <form className="search-bar" role="search" action="/courses" method="get">
           <SearchRoundedIcon aria-hidden="true" />
@@ -137,13 +209,20 @@ export default function SiteHeader({
           )}
         </form>
         <nav className="header-links" aria-label="Điều hướng chính">
-          {auth.status === "loading" ? null : auth.user ? (
-            <Link href="/my-courses">{t("learning")}</Link>
+          {effectiveAuth.status === "loading" ? null : effectiveAuth.user ? (
+            <>
+              <Link href="/my-courses">{t("learning")}</Link>
+              {effectiveAuth.user.role === "GiangVien" && (
+                <Link href="/instructor/courses">Giảng viên</Link>
+              )}
+              {effectiveAuth.user.role === "Admin" && (
+                <Link href="/admin/dashboard">Admin</Link>
+              )}
+            </>
           ) : (
             <>
-              <a href="#teach">{t("udemyBusiness")}</a>
+              <Link href="/#teach">{t("udemyBusiness")}</Link>
               <Link href="/instructor/courses">Giảng viên</Link>
-
             </>
           )}
         </nav>
@@ -155,7 +234,7 @@ export default function SiteHeader({
         >
           <ShoppingCartOutlinedIcon />
         </IconButton>
-        {auth.user ? (
+        {effectiveAuth.user ? (
           <div className="profile-menu">
             <button
               className="profile-avatar"
@@ -181,25 +260,34 @@ export default function SiteHeader({
               <div className="profile-dropdown">
                 <div className="profile-summary">
                   <strong>{displayName}</strong>
-                  <span>{auth.user.email}</span>
+                  <span>{effectiveAuth.user.email}</span>
                 </div>
-                {auth.error === "logout" && (
+                {effectiveAuth.error === "logout" && (
                   <p className="profile-action-error" role="alert">
                     {t("authServerError")}
                   </p>
+                )}
+                {effectiveAuth.user.role === "Admin" && (
+                  <Link href="/admin/dashboard">{t("adminDashboardTitle")}</Link>
+                )}
+                {effectiveAuth.user.role === "GiangVien" && (
+                  <>
+                    <Link href="/instructor/profile">Hồ sơ giảng viên</Link>
+                    <Link href="/instructor/courses">Khóa học giảng dạy</Link>
+                  </>
                 )}
                 <Link href="/my-courses">Khóa học của tôi</Link>
                 <Link href="/certificates">Chứng chỉ</Link>
                 <Link href="/profile">Hồ sơ cá nhân</Link>
                 <Link href="/cart">Giỏ hàng</Link>
-                <a href="#courses">Danh sách yêu thích</a>
+                <Link href="/#courses">Danh sách yêu thích</Link>
                 <button
                   type="button"
-                  disabled={auth.isLoggingOut}
-                  aria-busy={auth.isLoggingOut}
+                  disabled={effectiveAuth.isLoggingOut}
+                  aria-busy={effectiveAuth.isLoggingOut}
                   onClick={handleLogout}
                 >
-                  {auth.isLoggingOut ? (
+                  {effectiveAuth.isLoggingOut ? (
                     <>
                       <span className="auth-inline-spinner" aria-hidden="true" />
                       {t("authWorking")}
@@ -211,7 +299,7 @@ export default function SiteHeader({
               </div>
             )}
           </div>
-        ) : auth.status === "loading" ? (
+        ) : effectiveAuth.status === "loading" ? (
           <span className="auth-inline-loading" role="status" aria-busy="true">
             <span className="auth-inline-spinner" aria-hidden="true" />
             {t("authChecking")}
@@ -239,15 +327,15 @@ export default function SiteHeader({
         {mobileMenuOpen && (
           <div className="mobile-menu" id="mobile-navigation">
             <nav className="mobile-menu-links" aria-label={t("menu")}>
-              <a href="#courses" onClick={() => setMobileMenuOpen(false)}>
+              <Link href="/courses" onClick={() => setMobileMenuOpen(false)}>
                 {t("explore")}
-              </a>
-              <a href="#teach" onClick={() => setMobileMenuOpen(false)}>
+              </Link>
+              <Link href="/#teach" onClick={() => setMobileMenuOpen(false)}>
                 {t("udemyBusiness")}
-              </a>
-              <a href="#teach" onClick={() => setMobileMenuOpen(false)}>
+              </Link>
+              <Link href="/#teach" onClick={() => setMobileMenuOpen(false)}>
                 {t("teaching")}
-              </a>
+              </Link>
             </nav>
             <div className="mobile-menu-categories">
               <p>{t("browseCategories")}</p>
@@ -264,10 +352,10 @@ export default function SiteHeader({
                 ))}
               </div>
             </div>
-            {auth.status !== "loading" && !auth.user && (
+            {effectiveAuth.status !== "loading" && !effectiveAuth.user && (
               <div className="mobile-menu-auth">
-                <a href="/login">{t("login")}</a>
-                <a href="/signup">{t("signup")}</a>
+                <Link href="/login">{t("login")}</Link>
+                <Link href="/signup">{t("signup")}</Link>
               </div>
             )}
             <div className="mobile-menu-language">
@@ -277,10 +365,10 @@ export default function SiteHeader({
         )}
       </header>
 
-      {auth.error === "session" && (
+      {effectiveAuth.error === "session" && (
         <div className="auth-session-error" role="alert">
           <span>{t("authServerError")}</span>
-          <button type="button" onClick={auth.onRetrySession}>
+          <button type="button" onClick={effectiveAuth.onRetrySession}>
             {t("authRetry")}
           </button>
         </div>

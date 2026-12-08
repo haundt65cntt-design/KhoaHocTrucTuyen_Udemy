@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import SocialAuthButtons from "../../components/social-auth-buttons";
 import styles from "./login.module.css";
 import { useLanguage } from "../../i18n/language-provider";
-import { AuthApiError, submitAuthRequest } from "../../lib/auth-api";
+import { AuthApiError, loginAuthRequest } from "../../lib/auth-api";
 
 type LoginStep = "email" | "password";
 
@@ -33,12 +33,22 @@ export default function LoginForm() {
 
     setIsSubmitting(true);
     try {
-      await submitAuthRequest("login", { email, password });
-      router.replace("/");
+      const user = await loginAuthRequest(email, password);
+      const destination =
+        user.role === "GiangVien"
+          ? "/instructor/profile"
+          : user.role === "Admin"
+            ? "/admin/dashboard"
+            : "/";
+      router.replace(destination);
       router.refresh();
     } catch (error) {
       if (error instanceof AuthApiError && error.code === "INVALID_CREDENTIALS") {
         setMessage(t("authInvalidCredentials"));
+      } else if (error instanceof AuthApiError && error.code === "ACCOUNT_INACTIVE") {
+        setMessage(t("authAccountInactive"));
+      } else if (error instanceof AuthApiError && error.code === "VALIDATION_ERROR") {
+        setMessage(t("authInvalidInput"));
       } else {
         setMessage(t("authServerError"));
       }
