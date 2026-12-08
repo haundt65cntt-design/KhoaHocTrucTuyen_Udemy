@@ -2,134 +2,915 @@
 
 import React, { useState } from "react";
 import {
+  Alert,
   Box,
   Button,
+  Checkbox,
   Container,
+  Divider,
+  FormControl,
+  FormControlLabel,
+  IconButton,
+  InputLabel,
+  MenuItem,
   Paper,
+  Select,
+  Stack,
   TextField,
   Typography,
-  Stack,
-  MenuItem,
 } from "@mui/material";
-import { Save as SaveIcon, ArrowBack as ArrowBackIcon } from "@mui/icons-material";
+import {
+  Add as AddIcon,
+  ArrowBack as ArrowBackIcon,
+  Delete as DeleteIcon,
+  Save as SaveIcon,
+  VideoLibrary as VideoIcon,
+} from "@mui/icons-material";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { saveMedia } from "../../../../lib/media-store";
 
 const categories = [
-  "Lập trình",
-  "Thiết kế",
+  "Phát triển/Lập trình",
   "Kinh doanh",
+  "Tài chính & Kế toán",
+  "CNTT & Phần mềm",
+  "Năng suất văn phòng",
+  "Phát triển cá nhân",
+  "Thiết kế",
   "Marketing",
-  "Phát triển bản thân",
+  "Phong cách sống",
+  "Nhiếp ảnh & Video",
+  "Sức khỏe & Thể dục",
+  "Âm nhạc",
+  "Giảng dạy & Học thuật",
 ];
+
+interface LectureItem {
+  id: string;
+  title: string;
+  duration: string;
+  type: "video" | "article";
+  isPreview: boolean;
+  videoUrl: string;
+  videoFileName?: string;
+  videoPreviewUrl?: string;
+  videoFile?: File;
+}
+
+interface SectionItem {
+  id: string;
+  title: string;
+  lectures: LectureItem[];
+}
 
 export default function CreateCoursePage() {
   const router = useRouter();
-  
+
   const [formData, setFormData] = useState({
     title: "",
-    category: "Lập trình",
+    subtitle: "",
+    category: "Phát triển/Lập trình",
+    language: "Tiếng Việt",
+    level: "Mọi trình độ",
     price: "",
+    originalPrice: "",
     description: "",
-    thumbnail: "",
+    hasCertificate: true,
+    downloadableResources: 0,
+    practiceTests: 0,
   });
 
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-    const { name, value } = e.target;
-    setFormData((prev) => ({ ...prev, [name]: value }));
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
+
+  const [learningOutcomes, setLearningOutcomes] = useState<string[]>([""]);
+  const [requirements, setRequirements] = useState<string[]>([""]);
+  const [targetAudiences, setTargetAudiences] = useState<string[]>([""]);
+
+  const [sections, setSections] = useState<SectionItem[]>([
+    {
+      id: "sec-1",
+      title: "Giới thiệu về giảng viên & khóa học",
+      lectures: [
+        {
+          id: "lec-1",
+          title: "Giới thiệu khóa học",
+          duration: "03:00",
+          type: "video",
+          isPreview: true,
+          videoUrl: "",
+          videoFileName: "",
+          videoPreviewUrl: "",
+        },
+      ],
+    },
+  ]);
+
+  const handleListChange = (
+    list: string[],
+    setter: React.Dispatch<React.SetStateAction<string[]>>,
+    index: number,
+    value: string
+  ) => {
+    const updated = [...list];
+    updated[index] = value;
+    setter(updated);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleAddListItem = (
+    list: string[],
+    setter: React.Dispatch<React.SetStateAction<string[]>>
+  ) => {
+    setter([...list, ""]);
+  };
+
+  const handleRemoveListItem = (
+    list: string[],
+    setter: React.Dispatch<React.SetStateAction<string[]>>,
+    index: number
+  ) => {
+    if (list.length === 1) return;
+    setter(list.filter((_, i) => i !== index));
+  };
+
+  const handleAddSection = () => {
+    setSections((prev) => [
+      ...prev,
+      {
+        id: `sec-${Date.now()}`,
+        title: `Phần ${prev.length + 1}: `,
+        lectures: [
+          {
+            id: `lec-${Date.now()}`,
+            title: "",
+            duration: "05:00",
+            type: "video",
+            isPreview: false,
+            videoUrl: "",
+            videoFileName: "",
+            videoPreviewUrl: "",
+          },
+        ],
+      },
+    ]);
+  };
+
+  const handleRemoveSection = (sectionId: string) => {
+    setSections((prev) => {
+      if (prev.length === 1) return prev;
+      return prev.filter((s) => s.id !== sectionId);
+    });
+  };
+
+  const handleSectionTitleChange = (sectionId: string, title: string) => {
+    setSections((prev) =>
+      prev.map((s) => (s.id === sectionId ? { ...s, title } : s))
+    );
+  };
+
+  const handleAddLecture = (sectionId: string) => {
+    setSections((prev) =>
+      prev.map((s) =>
+        s.id === sectionId
+          ? {
+              ...s,
+              lectures: [
+                ...s.lectures,
+                {
+                  id: `lec-${Date.now()}`,
+                  title: "",
+                  duration: "05:00",
+                  type: "video",
+                  isPreview: false,
+                  videoUrl: "",
+                  videoFileName: "",
+                  videoPreviewUrl: "",
+                },
+              ],
+            }
+          : s
+      )
+    );
+  };
+
+  const handleRemoveLecture = (sectionId: string, lectureId: string) => {
+    setSections((prev) =>
+      prev.map((s) => {
+        if (s.id !== sectionId || s.lectures.length === 1) return s;
+        return {
+          ...s,
+          lectures: s.lectures.filter((l) => l.id !== lectureId),
+        };
+      })
+    );
+  };
+
+  const handleLectureChange = <K extends keyof LectureItem>(
+    sectionId: string,
+    lectureId: string,
+    field: K,
+    value: LectureItem[K]
+  ) => {
+    setSections((prev) =>
+      prev.map((s) =>
+        s.id === sectionId
+          ? {
+              ...s,
+              lectures: s.lectures.map((l) =>
+                l.id === lectureId ? { ...l, [field]: value } : l
+              ),
+            }
+          : s
+      )
+    );
+  };
+
+  const handleVideoFileChange = (
+    sectionId: string,
+    lectureId: string,
+    file?: File
+  ) => {
+    if (!file) return;
+
+    const objectUrl = URL.createObjectURL(file);
+    const tempVideo = document.createElement("video");
+    tempVideo.preload = "metadata";
+    tempVideo.src = objectUrl;
+
+    tempVideo.onloadedmetadata = () => {
+      const totalSeconds = Math.floor(tempVideo.duration || 0);
+      const mins = String(Math.floor(totalSeconds / 60)).padStart(2, "0");
+      const secs = String(totalSeconds % 60).padStart(2, "0");
+      const formattedDuration =
+        totalSeconds > 0 ? `${mins}:${secs}` : "00:00";
+
+      setSections((prev) =>
+        prev.map((s) =>
+          s.id === sectionId
+            ? {
+                ...s,
+                lectures: s.lectures.map((l) =>
+                  l.id === lectureId
+                    ? {
+                        ...l,
+                        videoFileName: file.name,
+                        videoPreviewUrl: objectUrl,
+                        videoUrl: objectUrl,
+                        videoFile: file,
+                        duration: formattedDuration,
+                        title: l.title.trim()
+                          ? l.title
+                          : file.name.replace(/\.[^/.]+$/, ""),
+                      }
+                    : l
+                ),
+              }
+            : s
+        )
+      );
+    };
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    console.log("Dữ liệu khóa học mới:", formData);
-    alert("Tạo khóa học thành công!");
+    setSaveError("");
+    setIsSaving(true);
+
+    try {
+      const courseId = String(Date.now());
+
+      const savedSections = await Promise.all(
+        sections.map(async (section) => ({
+          ...section,
+          lectures: await Promise.all(
+            section.lectures.map(async (lecture) => {
+              let videoUrl = lecture.videoUrl;
+              if (lecture.videoFile) {
+                videoUrl = `media:lecture:${courseId}:${lecture.id}`;
+                await saveMedia(videoUrl, lecture.videoFile);
+              }
+              return {
+                ...lecture,
+                videoUrl,
+                videoPreviewUrl: lecture.videoFile
+                  ? undefined
+                  : lecture.videoPreviewUrl,
+                videoFile: undefined,
+              };
+            })
+          ),
+        }))
+      );
+
+      const newCourse = {
+        id: courseId,
+        title: formData.title.trim(),
+        subtitle: formData.subtitle.trim(),
+        category: formData.category,
+        language: formData.language,
+        level: formData.level,
+        price: Number(formData.price) || 0,
+        originalPrice:
+          Number(formData.originalPrice) || Number(formData.price) || 0,
+        description: formData.description,
+        hasCertificate: formData.hasCertificate,
+        downloadableResources: Number(formData.downloadableResources) || 0,
+        practiceTests: Number(formData.practiceTests) || 0,
+        learningOutcomes: learningOutcomes.filter((item) => item.trim() !== ""),
+        requirements: requirements.filter((item) => item.trim() !== ""),
+        targetAudiences: targetAudiences.filter((item) => item.trim() !== ""),
+        sections: savedSections,
+        status: "published",
+        studentsCount: 0,
+      };
+
+      const raw = localStorage.getItem("instructor_created_courses");
+      const existing = raw ? JSON.parse(raw) : [];
+      const updatedList = Array.isArray(existing)
+        ? [newCourse, ...existing]
+        : [newCourse];
+      localStorage.setItem(
+        "instructor_created_courses",
+        JSON.stringify(updatedList)
+      );
+    } catch (err) {
+      console.error("Không lưu được khóa học vào localStorage:", err);
+      setSaveError(
+        err instanceof Error
+          ? err.message
+          : "Không thể lưu khóa học. Vui lòng thử lại."
+      );
+      setIsSaving(false);
+      return;
+    }
+
+    setIsSaving(false);
     router.push("/instructor/courses");
   };
 
   return (
-    <Container maxWidth="md" sx={{ mt: 4, mb: 4 }}>
-      <Button
-        startIcon={<ArrowBackIcon />}
-        component={Link}
-        href="/instructor/courses"
-        sx={{ mb: 2, textTransform: "none" }}
-      >
-        Quay lại danh sách khóa học
-      </Button>
+    <Container maxWidth="lg" sx={{ py: 4 }}>
+      <Stack direction="row" spacing={2} sx={{ mb: 3, alignItems: "center" }}>
+        <Button
+          component={Link}
+          href="/instructor/courses"
+          startIcon={<ArrowBackIcon />}
+          variant="outlined"
+        >
+          Quay lại
+        </Button>
+        <Typography variant="h4" sx={{ fontWeight: "bold" }}>
+          Tạo Khóa học Mới
+        </Typography>
+      </Stack>
 
-      <Typography variant="h4" sx={{ fontWeight: "bold", mb: 3 }}>
-        Tạo Khóa học Mới
-      </Typography>
+      {saveError && (
+        <Alert severity="error" sx={{ mb: 3 }}>
+          {saveError}
+        </Alert>
+      )}
 
-      <Paper component="form" onSubmit={handleSubmit} sx={{ p: 4 }}>
-        <Stack spacing={3}>
-          <TextField
-            fullWidth
-            label="Tiêu đề khóa học"
-            name="title"
-            value={formData.title}
-            onChange={handleChange}
-            required
-            placeholder="Ví dụ: Lập trình Next.js 15 Từ Gốc Đến Nâng Cao"
-          />
+      <Box component="form" onSubmit={handleSubmit}>
+        <Stack spacing={4}>
+          <Paper sx={{ p: 3 }}>
+            <Typography variant="h6" sx={{ fontWeight: "bold" }} gutterBottom>
+              1. Thông tin tổng quan & Học phí
+            </Typography>
+            <Divider sx={{ mb: 3 }} />
 
-          <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
-            <TextField
-              select
-              fullWidth
-              label="Danh mục"
-              name="category"
-              value={formData.category}
-              onChange={handleChange}
+            <Stack spacing={2.5}>
+              <TextField
+                label="Tiêu đề khóa học *"
+                placeholder="Ví dụ: AWS Cloud for beginner (Vietnamese)"
+                required
+                fullWidth
+                value={formData.title}
+                onChange={(e) =>
+                  setFormData({ ...formData, title: e.target.value })
+                }
+              />
+
+              <TextField
+                label="Tiêu đề phụ (Mô tả ngắn dưới tiêu đề) *"
+                placeholder="Ví dụ: AWS Cloud cho người mới bắt đầu (Tiếng Việt)"
+                required
+                fullWidth
+                value={formData.subtitle}
+                onChange={(e) =>
+                  setFormData({ ...formData, subtitle: e.target.value })
+                }
+              />
+
+              <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
+                <FormControl fullWidth>
+                  <InputLabel>Danh mục *</InputLabel>
+                  <Select
+                    label="Danh mục *"
+                    value={formData.category}
+                    onChange={(e) =>
+                      setFormData({ ...formData, category: e.target.value })
+                    }
+                  >
+                    {categories.map((cat) => (
+                      <MenuItem key={cat} value={cat}>
+                        {cat}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+
+                <FormControl fullWidth>
+                  <InputLabel>Ngôn ngữ</InputLabel>
+                  <Select
+                    label="Ngôn ngữ"
+                    value={formData.language}
+                    onChange={(e) =>
+                      setFormData({ ...formData, language: e.target.value })
+                    }
+                  >
+                    <MenuItem value="Tiếng Việt">Tiếng Việt</MenuItem>
+                    <MenuItem value="Tiếng Anh">Tiếng Anh</MenuItem>
+                  </Select>
+                </FormControl>
+
+                <FormControl fullWidth>
+                  <InputLabel>Trình độ</InputLabel>
+                  <Select
+                    label="Trình độ"
+                    value={formData.level}
+                    onChange={(e) =>
+                      setFormData({ ...formData, level: e.target.value })
+                    }
+                  >
+                    <MenuItem value="Mọi trình độ">Mọi trình độ</MenuItem>
+                    <MenuItem value="Người mới bắt đầu">
+                      Người mới bắt đầu
+                    </MenuItem>
+                    <MenuItem value="Trung cấp">Trung cấp</MenuItem>
+                    <MenuItem value="Nâng cao">Nâng cao</MenuItem>
+                  </Select>
+                </FormControl>
+              </Stack>
+
+              <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
+                <TextField
+                  label="Giá bán ưu đãi (VNĐ) *"
+                  type="number"
+                  required
+                  fullWidth
+                  placeholder="249000"
+                  value={formData.price}
+                  onChange={(e) =>
+                    setFormData({ ...formData, price: e.target.value })
+                  }
+                />
+                <TextField
+                  label="Giá gốc (VNĐ)"
+                  type="number"
+                  fullWidth
+                  placeholder="1829000"
+                  value={formData.originalPrice}
+                  onChange={(e) =>
+                    setFormData({ ...formData, originalPrice: e.target.value })
+                  }
+                />
+              </Stack>
+            </Stack>
+          </Paper>
+
+          <Paper sx={{ p: 3 }}>
+            <Typography variant="h6" sx={{ fontWeight: "bold" }} gutterBottom>
+              2. Mục tiêu, Yêu cầu & Đối tượng học viên
+            </Typography>
+            <Divider sx={{ mb: 3 }} />
+
+            <Stack spacing={3}>
+              <Box>
+                <Typography
+                  variant="subtitle1"
+                  sx={{ fontWeight: "bold" }}
+                  gutterBottom
+                >
+                  Nội dung bài học (Học viên sẽ học được gì?)
+                </Typography>
+                <Stack spacing={1.5}>
+                  {learningOutcomes.map((item, idx) => (
+                    <Stack key={idx} direction="row" spacing={1}>
+                      <TextField
+                        fullWidth
+                        size="small"
+                        placeholder="Ví dụ: Nắm vững các khái niệm về Cloud Computing & AWS"
+                        value={item}
+                        onChange={(e) =>
+                          handleListChange(
+                            learningOutcomes,
+                            setLearningOutcomes,
+                            idx,
+                            e.target.value
+                          )
+                        }
+                      />
+                      <IconButton
+                        color="error"
+                        onClick={() =>
+                          handleRemoveListItem(
+                            learningOutcomes,
+                            setLearningOutcomes,
+                            idx
+                          )
+                        }
+                      >
+                        <DeleteIcon />
+                      </IconButton>
+                    </Stack>
+                  ))}
+                  <Button
+                    startIcon={<AddIcon />}
+                    onClick={() =>
+                      handleAddListItem(learningOutcomes, setLearningOutcomes)
+                    }
+                    sx={{ alignSelf: "flex-start" }}
+                  >
+                    Thêm nội dung học được
+                  </Button>
+                </Stack>
+              </Box>
+
+              <Box>
+                <Typography
+                  variant="subtitle1"
+                  sx={{ fontWeight: "bold" }}
+                  gutterBottom
+                >
+                  Yêu cầu đầu vào
+                </Typography>
+                <Stack spacing={1.5}>
+                  {requirements.map((item, idx) => (
+                    <Stack key={idx} direction="row" spacing={1}>
+                      <TextField
+                        fullWidth
+                        size="small"
+                        placeholder="Ví dụ: Có kiến thức cơ bản về IT & lập trình nói chung"
+                        value={item}
+                        onChange={(e) =>
+                          handleListChange(
+                            requirements,
+                            setRequirements,
+                            idx,
+                            e.target.value
+                          )
+                        }
+                      />
+                      <IconButton
+                        color="error"
+                        onClick={() =>
+                          handleRemoveListItem(
+                            requirements,
+                            setRequirements,
+                            idx
+                          )
+                        }
+                      >
+                        <DeleteIcon />
+                      </IconButton>
+                    </Stack>
+                  ))}
+                  <Button
+                    startIcon={<AddIcon />}
+                    onClick={() =>
+                      handleAddListItem(requirements, setRequirements)
+                    }
+                    sx={{ alignSelf: "flex-start" }}
+                  >
+                    Thêm yêu cầu
+                  </Button>
+                </Stack>
+              </Box>
+
+              <Box>
+                <Typography
+                  variant="subtitle1"
+                  sx={{ fontWeight: "bold" }}
+                  gutterBottom
+                >
+                  Đối tượng của khóa học này
+                </Typography>
+                <Stack spacing={1.5}>
+                  {targetAudiences.map((item, idx) => (
+                    <Stack key={idx} direction="row" spacing={1}>
+                      <TextField
+                        fullWidth
+                        size="small"
+                        placeholder="Ví dụ: Sinh viên, Lập trình viên muốn tìm hiểu về Cloud"
+                        value={item}
+                        onChange={(e) =>
+                          handleListChange(
+                            targetAudiences,
+                            setTargetAudiences,
+                            idx,
+                            e.target.value
+                          )
+                        }
+                      />
+                      <IconButton
+                        color="error"
+                        onClick={() =>
+                          handleRemoveListItem(
+                            targetAudiences,
+                            setTargetAudiences,
+                            idx
+                          )
+                        }
+                      >
+                        <DeleteIcon />
+                      </IconButton>
+                    </Stack>
+                  ))}
+                  <Button
+                    startIcon={<AddIcon />}
+                    onClick={() =>
+                      handleAddListItem(targetAudiences, setTargetAudiences)
+                    }
+                    sx={{ alignSelf: "flex-start" }}
+                  >
+                    Thêm đối tượng học viên
+                  </Button>
+                </Stack>
+              </Box>
+            </Stack>
+          </Paper>
+
+          <Paper sx={{ p: 3 }}>
+            <Typography variant="h6" sx={{ fontWeight: "bold" }} gutterBottom>
+              3. Tài nguyên đi kèm & Mô tả chi tiết
+            </Typography>
+            <Divider sx={{ mb: 3 }} />
+
+            <Stack spacing={2.5}>
+              <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
+                <TextField
+                  label="Số tài nguyên có thể tải xuống"
+                  type="number"
+                  fullWidth
+                  value={formData.downloadableResources}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      downloadableResources: Number(e.target.value),
+                    })
+                  }
+                />
+                <TextField
+                  label="Số bài kiểm tra thực hành"
+                  type="number"
+                  fullWidth
+                  value={formData.practiceTests}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      practiceTests: Number(e.target.value),
+                    })
+                  }
+                />
+                <FormControlLabel
+                  control={
+                    <Checkbox
+                      checked={formData.hasCertificate}
+                      onChange={(e) =>
+                        setFormData({
+                          ...formData,
+                          hasCertificate: e.target.checked,
+                        })
+                      }
+                    />
+                  }
+                  label="Cấp giấy chứng nhận hoàn thành"
+                />
+              </Stack>
+
+              <TextField
+                label="Mô tả chi tiết khóa học *"
+                multiline
+                rows={6}
+                required
+                fullWidth
+                placeholder="Giới thiệu chi tiết về khóa học, kinh nghiệm giảng viên, cách thức hỗ trợ học viên..."
+                value={formData.description}
+                onChange={(e) =>
+                  setFormData({ ...formData, description: e.target.value })
+                }
+              />
+            </Stack>
+          </Paper>
+
+          <Paper sx={{ p: 3 }}>
+            <Stack
+              direction="row"
+              sx={{
+                mb: 2,
+                justifyContent: "space-between",
+                alignItems: "center",
+              }}
             >
-              {categories.map((option) => (
-                <MenuItem key={option} value={option}>
-                  {option}
-                </MenuItem>
+              <Typography variant="h6" sx={{ fontWeight: "bold" }}>
+                4. Nội dung khóa học (Chương & Bài giảng)
+              </Typography>
+              <Button
+                variant="outlined"
+                startIcon={<AddIcon />}
+                onClick={handleAddSection}
+              >
+                Thêm phần (Chương)
+              </Button>
+            </Stack>
+            <Divider sx={{ mb: 3 }} />
+
+            <Stack spacing={3}>
+              {sections.map((section, sIdx) => (
+                <Paper
+                  key={section.id}
+                  variant="outlined"
+                  sx={{ p: 2.5, bgcolor: "grey.50" }}
+                >
+                  <Stack
+                    direction="row"
+                    spacing={1.5}
+                    sx={{ mb: 2, alignItems: "center" }}
+                  >
+                    <Typography sx={{ fontWeight: "bold" }}>
+                      Phần {sIdx + 1}:
+                    </Typography>
+                    <TextField
+                      size="small"
+                      fullWidth
+                      placeholder="Nhập tiêu đề phần học..."
+                      value={section.title}
+                      onChange={(e) =>
+                        handleSectionTitleChange(section.id, e.target.value)
+                      }
+                      sx={{ bgcolor: "white" }}
+                    />
+                    <IconButton
+                      color="error"
+                      onClick={() => handleRemoveSection(section.id)}
+                    >
+                      <DeleteIcon />
+                    </IconButton>
+                  </Stack>
+
+                  <Stack spacing={1.5} sx={{ pl: { xs: 0, md: 3 } }}>
+                    {section.lectures.map((lecture, lIdx) => (
+                      <Paper key={lecture.id} sx={{ p: 2 }}>
+                        <Stack
+                          direction={{ xs: "column", md: "row" }}
+                          spacing={1.5}
+                          sx={{ alignItems: { md: "center" } }}
+                        >
+                          <VideoIcon color="action" />
+                          <TextField
+                            size="small"
+                            label={`Bài ${lIdx + 1}`}
+                            placeholder="Tên bài giảng..."
+                            fullWidth
+                            value={lecture.title}
+                            onChange={(e) =>
+                              handleLectureChange(
+                                section.id,
+                                lecture.id,
+                                "title",
+                                e.target.value
+                              )
+                            }
+                          />
+                          <Select
+                            size="small"
+                            value={lecture.type}
+                            onChange={(e) =>
+                              handleLectureChange(
+                                section.id,
+                                lecture.id,
+                                "type",
+                                e.target.value as "video" | "article"
+                              )
+                            }
+                            sx={{ minWidth: 120 }}
+                          >
+                            <MenuItem value="video">Video</MenuItem>
+                            <MenuItem value="article">Bài viết</MenuItem>
+                          </Select>
+                          <TextField
+                            size="small"
+                            label="Thời lượng"
+                            placeholder="03:04"
+                            value={lecture.duration}
+                            onChange={(e) =>
+                              handleLectureChange(
+                                section.id,
+                                lecture.id,
+                                "duration",
+                                e.target.value
+                              )
+                            }
+                            sx={{
+                              minWidth: 115,
+                              "& .MuiInputBase-input": {
+                                textAlign: "center",
+                                fontVariantNumeric: "tabular-nums",
+                                fontWeight: 500,
+                              },
+                            }}
+                          />
+
+                          <FormControlLabel
+                            control={
+                              <Checkbox
+                                checked={lecture.isPreview}
+                                onChange={(e) =>
+                                  handleLectureChange(
+                                    section.id,
+                                    lecture.id,
+                                    "isPreview",
+                                    e.target.checked
+                                  )
+                                }
+                              />
+                            }
+                            label="Xem trước"
+                            sx={{ whiteSpace: "nowrap" }}
+                          />
+
+                          {lecture.type === "video" && (
+                            <Stack spacing={1} sx={{ minWidth: { md: 220 } }}>
+                              <Button
+                                component="label"
+                                variant="outlined"
+                                size="small"
+                                startIcon={<VideoIcon />}
+                              >
+                                {lecture.videoFileName
+                                  ? "Đổi video"
+                                  : "Chọn video"}
+                                <input
+                                  type="file"
+                                  accept="video/*"
+                                  hidden
+                                  onChange={(e) =>
+                                    handleVideoFileChange(
+                                      section.id,
+                                      lecture.id,
+                                      e.target.files?.[0]
+                                    )
+                                  }
+                                />
+                              </Button>
+
+                              {lecture.videoFileName && (
+                                <Typography variant="caption" noWrap>
+                                  {lecture.videoFileName}
+                                </Typography>
+                              )}
+                            </Stack>
+                          )}
+
+                          <IconButton
+                            color="error"
+                            onClick={() =>
+                              handleRemoveLecture(section.id, lecture.id)
+                            }
+                          >
+                            <DeleteIcon />
+                          </IconButton>
+                        </Stack>
+                      </Paper>
+                    ))}
+
+                    <Button
+                      startIcon={<AddIcon />}
+                      onClick={() => handleAddLecture(section.id)}
+                      sx={{ alignSelf: "flex-start" }}
+                    >
+                      Thêm bài giảng
+                    </Button>
+                  </Stack>
+                </Paper>
               ))}
-            </TextField>
-            <TextField
-              fullWidth
-              label="Giá khóa học (VNĐ)"
-              name="price"
-              type="number"
-              value={formData.price}
-              onChange={handleChange}
-              required
-              placeholder="Ví dụ: 299000"
-            />
-          </Stack>
+            </Stack>
+          </Paper>
 
-          <TextField
-            fullWidth
-            label="Đường dẫn ảnh bìa (Thumbnail URL)"
-            name="thumbnail"
-            value={formData.thumbnail}
-            onChange={handleChange}
-            placeholder="https://example.com/image.jpg"
-          />
-
-          <TextField
-            fullWidth
-            multiline
-            rows={4}
-            label="Mô tả chi tiết khóa học"
-            name="description"
-            value={formData.description}
-            onChange={handleChange}
-            placeholder="Nhập nội dung giới thiệu chi tiết về khóa học..."
-          />
-
-          <Stack 
-            direction="row" 
-            spacing={2} 
-            sx={{ justifyContent: "flex-end", mt: 2 }}
+          <Box
+            sx={{
+              display: "flex",
+              flexDirection: "row",
+              gap: 2,
+              justifyContent: "flex-end",
+            }}
           >
             <Button
-              variant="outlined"
               component={Link}
               href="/instructor/courses"
-              sx={{ textTransform: "none" }}
+              variant="outlined"
+              disabled={isSaving}
             >
               Hủy
             </Button>
@@ -137,13 +918,14 @@ export default function CreateCoursePage() {
               type="submit"
               variant="contained"
               startIcon={<SaveIcon />}
-              sx={{ textTransform: "none", fontWeight: "bold" }}
+              disabled={isSaving}
             >
-              Lưu và tạo khóa học
+              {isSaving ? "Đang lưu..." : "Lưu & Xuất bản khóa học"}
             </Button>
-          </Stack>
+          </Box>
+
         </Stack>
-      </Paper>
+      </Box>
     </Container>
   );
 }
