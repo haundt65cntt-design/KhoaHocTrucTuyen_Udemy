@@ -1,11 +1,10 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import type { FormEvent } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
 import CourseCard from "../../components/course-card";
+import SiteHeader from "../../components/site-header";
 import { useLanguage } from "../../i18n/language-provider";
 import { categories, categoryMessages, courses } from "../../lib/course-catalog";
 import styles from "./courses.module.css";
@@ -56,12 +55,6 @@ export default function CourseListing({
     });
   }, [locale, query, selectedCategory, sortOrder, t]);
 
-  const handleSearchSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const search = query.trim();
-    router.push(search ? `/courses?q=${encodeURIComponent(search)}` : "/courses");
-  };
-
   const clearFilters = () => {
     setQuery("");
     setSelectedCategory("Tất cả");
@@ -84,64 +77,15 @@ export default function CourseListing({
 
   return (
     <div className={styles.shell}>
-      <div className={styles.promoBanner}>
-        <span>
-          <strong>{t("promoLead")}</strong> {t("promoHighlight")}
-        </span>
-        <Link href="/signup">{t("signup")}</Link>
-      </div>
-      <header className={styles.header}>
-        <div className={styles.headerInner}>
-          <Link className={styles.brand} href="/" aria-label="Udemy trang chủ">
-            <span className={styles.brandCaret} aria-hidden="true">
-              ^
-            </span>
-            udemy
-          </Link>
-          <nav className={styles.headerNav} aria-label={t("menu")}>
-            <Link href="/">{t("explore")}</Link>
-          </nav>
-          <form
-            className={`${styles.searchForm} ${styles.headerSearch}`}
-            role="search"
-            onSubmit={handleSearchSubmit}
-          >
-            <SearchRoundedIcon aria-hidden="true" />
-            <input
-              type="search"
-              name="q"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder={t("search")}
-              aria-label={t("search")}
-            />
-            {query && (
-              <button
-                type="button"
-                className={styles.clearSearch}
-                aria-label={t("clearSearch")}
-                onClick={() => setQuery("")}
-              >
-                ×
-              </button>
-            )}
-            <button
-              className={styles.searchButton}
-              type="submit"
-              aria-label={t("search")}
-            >
-              <SearchRoundedIcon />
-            </button>
-          </form>
-          <nav className={styles.accountNav} aria-label={t("menu")}>
-            <Link href="/login">{t("login")}</Link>
-            <Link href="/signup">{t("signup")}</Link>
-          </nav>
-        </div>
-      </header>
+      <SiteHeader
+        query={query}
+        onQueryChange={setQuery}
+        selectedCategory={selectedCategory}
+        onSelectCategory={setSelectedCategory}
+      />
 
       <main className={styles.main}>
-        <section aria-labelledby="catalog-title">
+        <section id="courses" aria-labelledby="catalog-title">
           <div className={styles.resultsHeading}>
             <h1 id="catalog-title">{t("searchResults")}</h1>
             {query.trim() && <p>“{query.trim()}”</p>}

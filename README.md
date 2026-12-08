@@ -13,13 +13,15 @@ Frontend: Next.js, TypeScript, and MUI. Backend: NestJS and TypeScript. PostgreS
    npm run dev
    ```
 
-4. In another terminal at the repository root, start the backend:
+4. To run the bundled NestJS backend separately, open another terminal at the repository root:
 
    ```powershell
    npm run dev:backend
    ```
 
-The frontend runs at `http://localhost:3000`; the API runs at `http://localhost:3001/api`. Registration sends an email verification code before creating the account. The API implements `POST /api/auth/register/request-code`, `POST /api/auth/register/verify-code`, and `POST /api/auth/login`. Authentication sessions are returned in an HttpOnly cookie.
+The frontend runs at `http://localhost:3000`. The bundled NestJS API runs at `http://localhost:3001/api`; it uses email verification and HttpOnly-cookie sessions.
+
+The Student frontend's authentication integration follows the separate backend handoff contract: `NEXT_PUBLIC_API_URL` is the API origin (default `http://localhost:3001`), with `POST /auth/register`, `POST /auth/login`, `GET /auth/me`, `POST /auth/logout`, and the protected `GET /admin/dashboard` check. It sends `hoTen`/`matKhau`, stores the Bearer access token, and routes `HocVien`, `GiangVien`, and `Admin` users to the available frontend areas. This contract is not compatible with the bundled NestJS auth routes above. Run the separate handoff API when testing the frontend auth; do not run both services on the same port.
 
 The database contract and generated Prisma files are under `src/prisma/`. The backend expects the contract tables to exist in Neon; it does not run schema-changing commands on startup. Registration creates the `HocVien` role on demand if it is missing.
 
