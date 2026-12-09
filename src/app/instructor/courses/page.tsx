@@ -69,22 +69,26 @@ export default function InstructorCoursesPage() {
   const [searchTerm, setSearchTerm] = useState("");
 
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem("instructor_created_courses");
-      if (!raw) return;
-      const savedCourses = JSON.parse(raw);
-      if (!Array.isArray(savedCourses) || savedCourses.length === 0) return;
+    const task = window.setTimeout(() => {
+      try {
+        const raw = localStorage.getItem("instructor_created_courses");
+        if (!raw) return;
+        const savedCourses = JSON.parse(raw);
+        if (!Array.isArray(savedCourses) || savedCourses.length === 0) return;
 
-      setCourses((prev) => {
-        const existingIds = new Set(prev.map((item) => String(item.id)));
-        const uniqueNew = savedCourses.filter(
-          (item) => item && !existingIds.has(String(item.id))
-        );
-        return [...uniqueNew, ...prev];
-      });
-    } catch (err) {
-      console.error("Không đọc được khóa học từ localStorage:", err);
-    }
+        setCourses((prev) => {
+          const existingIds = new Set(prev.map((item) => String(item.id)));
+          const uniqueNew = savedCourses.filter(
+            (item) => item && !existingIds.has(String(item.id))
+          );
+          return [...uniqueNew, ...prev];
+        });
+      } catch (err) {
+        console.error("Không đọc được khóa học từ localStorage:", err);
+      }
+    }, 0);
+
+    return () => window.clearTimeout(task);
   }, []);
 
   const filteredCourses = courses.filter((course) =>

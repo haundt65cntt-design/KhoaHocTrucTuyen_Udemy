@@ -173,6 +173,11 @@ export default function LoginForm() {
             {t("register")}
           </Link>
         </p>
+        <p>
+          <Link href="/admin/login">
+            Đăng nhập Quản trị viên (Admin)
+          </Link>
+        </p>
         <button
           className={styles.organizationButton}
           type="button"

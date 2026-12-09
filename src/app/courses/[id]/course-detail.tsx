@@ -4,6 +4,8 @@ import { type FormEvent, useState } from "react";
 import CheckCircleOutlineRoundedIcon from "@mui/icons-material/CheckCircleOutlineRounded";
 import StarRoundedIcon from "@mui/icons-material/StarRounded";
 import Link from "next/link";
+import AccountHeaderActions from "../../../components/account-header-actions";
+import SiteFooter from "../../../components/site-footer";
 import { useLanguage } from "../../../i18n/language-provider";
 import {
   categoryMessages,
@@ -12,9 +14,12 @@ import {
 } from "../../../lib/course-catalog";
 import {
   addCourseToCart,
+  getCoursePurchaseStatus,
   saveCourseReview,
   type CourseReview,
 } from "../../../lib/student-store";
+import { useAdminStore } from "../../../lib/use-admin-store";
+import { useAuthSession } from "../../../lib/use-auth-session";
 import { useStudentStore } from "../../../lib/use-student-store";
 import styles from "./course-detail.module.css";
 
@@ -28,6 +33,8 @@ export default function CourseDetail({
   details,
 }: CourseDetailProps) {
   const { t } = useLanguage();
+  const auth = useAuthSession();
+  const { store: adminStore } = useAdminStore();
   const { store, error: loadError } = useStudentStore();
   const [actionError, setActionError] = useState("");
   const [message, setMessage] = useState("");
@@ -37,10 +44,15 @@ export default function CourseDetail({
     (total, section) => total + section.lessons.length,
     0,
   );
-  const review = store?.reviews.find((item) => item.courseId === course.id);
-  const isPurchased = store?.purchases.some(
-    (purchase) => purchase.courseId === course.id,
-  );
+  const rawReview = store?.reviews.find((item) => item.courseId === course.id);
+  const adminModeration = rawReview
+    ? adminStore?.reviews.find((item) => item.id === rawReview.id)
+    : undefined;
+  const review =
+    adminModeration?.trangThai === "An" ? undefined : rawReview;
+  const purchaseStatus = getCoursePurchaseStatus(store, course.id);
+  const isPurchased = purchaseStatus === "approved";
+  const isPendingApproval = purchaseStatus === "pending";
   const isInCart = store?.cartCourseIds.includes(course.id);
 
   const handleAddToCart = () => {
@@ -75,7 +87,7 @@ export default function CourseDetail({
       courseId: course.id,
       rating,
       comment: reviewComment.trim(),
-      author: "Học viên",
+      author: auth.user?.name || "Học viên",
       createdAt: new Date().toISOString(),
     };
 
@@ -107,10 +119,7 @@ export default function CourseDetail({
           <Link className={styles.backLink} href="/courses">
             ← {t("viewAll")}
           </Link>
-          <nav className={styles.accountNav} aria-label={t("menu")}>
-            <Link href="/login">{t("login")}</Link>
-            <Link href="/signup">{t("signup")}</Link>
-          </nav>
+          <AccountHeaderActions auth={auth} />
         </div>
       </header>
 
@@ -287,6 +296,10 @@ export default function CourseDetail({
                 <Link className={styles.enrollButton} href={`/learn/${course.id}`}>
                   Tiếp tục học
                 </Link>
+              ) : isPendingApproval ? (
+                <Link className={styles.enrollButton} href="/my-courses">
+                  Chờ Admin duyệt đơn
+                </Link>
               ) : (
                 <button
                   className={styles.enrollButton}
@@ -324,6 +337,7 @@ export default function CourseDetail({
           </aside>
         </div>
       </main>
+      <SiteFooter />
     </div>
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import ArrowForwardRoundedIcon from "@mui/icons-material/ArrowForwardRounded";
 import ChevronLeftRoundedIcon from "@mui/icons-material/ChevronLeftRounded";
@@ -9,6 +9,7 @@ import PeopleOutlineRoundedIcon from "@mui/icons-material/PeopleOutlineRounded";
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
 import { Button, IconButton } from "@mui/material";
 import CourseGrid from "../components/course-grid";
+import SiteFooter from "../components/site-footer";
 import SiteHeader from "../components/site-header";
 import { useLanguage } from "../i18n/language-provider";
 import type { MessageKey } from "../i18n/messages";
@@ -17,11 +18,7 @@ import {
   categoryMessages,
   courses,
 } from "../lib/course-catalog";
-import {
-  AuthUser,
-  getCurrentUser,
-  logoutAuthRequest,
-} from "../lib/auth-api";
+import { useAuthSession } from "../lib/use-auth-session";
 
 type HeroSlide = {
   image: string;
@@ -128,66 +125,8 @@ export default function Home() {
   const [heroSlideIndex, setHeroSlideIndex] = useState(0);
   const [isHeroHovered, setIsHeroHovered] = useState(false);
   const [skillPageIndex, setSkillPageIndex] = useState(0);
-  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
-  const [authStatus, setAuthStatus] = useState<
-    "loading" | "signed-in" | "signed-out" | "error"
-  >("loading");
-  const [authError, setAuthError] = useState<"session" | "logout" | null>(null);
-  const [isLoggingOut, setIsLoggingOut] = useState(false);
-
-  const refreshSession = useCallback(async () => {
-    setAuthStatus("loading");
-    setAuthError(null);
-    try {
-      const user = await getCurrentUser();
-      setCurrentUser(user);
-      setAuthStatus(user ? "signed-in" : "signed-out");
-    } catch {
-      setCurrentUser(null);
-      setAuthStatus("error");
-      setAuthError("session");
-    }
-  }, []);
-
-  const handleLogout = async (): Promise<boolean> => {
-    setIsLoggingOut(true);
-    setAuthError(null);
-    try {
-      await logoutAuthRequest();
-      setCurrentUser(null);
-      setAuthStatus("signed-out");
-      return true;
-    } catch {
-      setAuthError("logout");
-      return false;
-    } finally {
-      setIsLoggingOut(false);
-    }
-  };
-
-  useEffect(() => {
-    let isMounted = true;
-    getCurrentUser()
-      .then((user) => {
-        if (!isMounted) {
-          return;
-        }
-        setCurrentUser(user);
-        setAuthStatus(user ? "signed-in" : "signed-out");
-      })
-      .catch(() => {
-        if (!isMounted) {
-          return;
-        }
-        setCurrentUser(null);
-        setAuthStatus("error");
-        setAuthError("session");
-      });
-
-    return () => {
-      isMounted = false;
-    };
-  }, []);
+  const auth = useAuthSession();
+  const currentUser = auth.user;
 
   useEffect(() => {
     document.title = `Udemy | ${t("heroFirst")} ${t("heroSecond")}`;
@@ -252,14 +191,7 @@ export default function Home() {
         onQueryChange={setQuery}
         selectedCategory={selectedCategory}
         onSelectCategory={setSelectedCategory}
-        auth={{
-          user: currentUser,
-          status: authStatus,
-          error: authError,
-          isLoggingOut,
-          onLogout: handleLogout,
-          onRetrySession: () => void refreshSession(),
-        }}
+        auth={auth}
       />
 
       {currentUser && (
@@ -489,11 +421,7 @@ export default function Home() {
         </section>
       </main>
 
-      <footer className="site-footer">
-        <a className="brand footer-brand" href="#">udemy<span>.</span></a>
-        <p>{t("footerTagline")}</p>
-        <p>© 2026 Udemy, Inc.</p>
-      </footer>
+      <SiteFooter />
     </>
   );
 }

@@ -1,32 +1,40 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
 import CourseCard from "../../components/course-card";
+import SiteFooter from "../../components/site-footer";
 import SiteHeader from "../../components/site-header";
 import { useLanguage } from "../../i18n/language-provider";
 import { categories, categoryMessages, courses } from "../../lib/course-catalog";
+import { useAuthSession } from "../../lib/use-auth-session";
 import styles from "./courses.module.css";
 
 type SortOrder = "popular" | "rating" | "price-low" | "price-high";
 
-type CourseListingProps = {
+type CourseListingInnerProps = {
   initialQuery: string;
 };
 
-export default function CourseListing({
-  initialQuery,
-}: CourseListingProps) {
+export default function CourseListing() {
+  const searchParams = useSearchParams();
+  const initialQuery = searchParams.get("q") ?? "";
+
+  return <CourseListingInner key={initialQuery} initialQuery={initialQuery} />;
+}
+
+function CourseListingInner({ initialQuery }: CourseListingInnerProps) {
   const { locale, t } = useLanguage();
   const router = useRouter();
+  const auth = useAuthSession();
   const [query, setQuery] = useState(initialQuery);
   const [selectedCategory, setSelectedCategory] = useState("Tất cả");
   const [sortOrder, setSortOrder] = useState<SortOrder>("popular");
   const [favorites, setFavorites] = useState<number[]>([]);
 
   const visibleCourses = useMemo(() => {
-    const normalizedQuery = query.trim().toLocaleLowerCase(locale);
+    const normalizedQuery = (query ?? "").trim().toLocaleLowerCase(locale);
     const filtered = courses.filter((course) => {
       const matchesCategory =
         selectedCategory === "Tất cả" || course.category === selectedCategory;
@@ -82,6 +90,7 @@ export default function CourseListing({
         onQueryChange={setQuery}
         selectedCategory={selectedCategory}
         onSelectCategory={setSelectedCategory}
+        auth={auth}
       />
 
       <main className={styles.main}>
@@ -174,6 +183,8 @@ export default function CourseListing({
           )}
         </section>
       </main>
+
+      <SiteFooter />
     </div>
   );
 }

@@ -1,57 +1,63 @@
 .list {
   display: grid;
-  gap: 14px;
+  gap: 12px;
 }
 
 .card {
   min-width: 0;
-  padding: 18px;
+  padding: 16px 20px;
   display: grid;
-  grid-template-columns: 52px minmax(0, 1fr) auto;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
   align-items: center;
   gap: 16px;
   border: 1px solid #d1d7dc;
+  border-radius: 6px;
   background: #fff;
 }
 
 .icon {
-  width: 52px;
-  height: 52px;
+  width: 44px;
+  height: 44px;
   display: grid;
   place-items: center;
   border-radius: 50%;
-  background: #fff4d6;
-  color: #8a5a00;
+  background: #f3e8ff;
+  color: #5624d0;
 }
 
 .icon :global(.MuiSvgIcon-root) {
-  font-size: 30px;
+  font-size: 22px;
 }
 
 .details p,
 .details span {
   color: #6a6f73;
-  font-size: 12px;
+  font-size: 13px;
+  line-height: 1.4;
 }
 
 .details h2 {
-  margin: 4px 0;
-  font-size: 16px;
-  line-height: 1.4;
+  margin: 2px 0 4px;
+  font-size: 15px;
+  font-weight: 700;
+  color: #1c1d1f;
+  line-height: 1.35;
 }
 
 .viewLink,
 .primaryLink {
-  min-height: 42px;
-  padding: 0 14px;
+  min-height: 38px;
+  padding: 0 16px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  border-radius: 4px;
   background: #5624d0;
   color: #fff;
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 600;
   text-align: center;
+  text-decoration: none;
 }
 
 .viewLink:hover,
@@ -60,28 +66,30 @@
 }
 
 .empty {
-  padding: 36px 24px;
+  padding: 32px 24px;
   display: grid;
   justify-items: center;
-  gap: 12px;
+  gap: 10px;
   border: 1px solid #d1d7dc;
+  border-radius: 6px;
   text-align: center;
 }
 
 .empty > :global(.MuiSvgIcon-root) {
-  color: #8a5a00;
-  font-size: 48px;
+  color: #5624d0;
+  font-size: 40px;
 }
 
 .empty h2 {
-  font-size: 20px;
+  font-size: 18px;
+  font-weight: 700;
 }
 
 .empty p {
-  max-width: 520px;
+  max-width: 480px;
   color: #6a6f73;
   font-size: 14px;
-  line-height: 1.6;
+  line-height: 1.5;
 }
 
 .status,
@@ -97,20 +105,21 @@
 .error {
   padding: 12px;
   border: 1px solid #e8b4b4;
+  border-radius: 4px;
   background: #fff1f1;
   color: #8b1e1e;
 }
 
 @media (max-width: 600px) {
   .card {
-    grid-template-columns: 44px minmax(0, 1fr);
+    grid-template-columns: 40px minmax(0, 1fr);
     gap: 12px;
     padding: 14px;
   }
 
   .icon {
-    width: 44px;
-    height: 44px;
+    width: 40px;
+    height: 40px;
   }
 
   .viewLink {

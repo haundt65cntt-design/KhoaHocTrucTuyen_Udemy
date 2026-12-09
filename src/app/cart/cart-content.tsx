@@ -1,12 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useLanguage } from "../../i18n/language-provider";
 import { courses } from "../../lib/course-catalog";
-import {
-  removeCourseFromCart,
-} from "../../lib/student-store";
+import { removeCourseFromCart } from "../../lib/student-store";
 import { useStudentStore } from "../../lib/use-student-store";
 import styles from "./cart.module.css";
 
@@ -25,8 +24,11 @@ function getErrorMessage(error: unknown) {
 
 export default function CartContent() {
   const { t } = useLanguage();
+  const router = useRouter();
   const { store, error: loadError } = useStudentStore();
   const [actionError, setActionError] = useState("");
+  const [selectedCourseIds, setSelectedCourseIds] = useState<number[]>([]);
+  const initializedSelection = useRef(false);
   const error = actionError || loadError || "";
 
   const cartCourses = useMemo(
@@ -37,10 +39,28 @@ export default function CartContent() {
     [store],
   );
 
-  const subtotal = cartCourses.reduce(
+  useEffect(() => {
+    const cartIds = cartCourses.map((course) => course.id);
+    if (!initializedSelection.current) {
+      setSelectedCourseIds(cartIds);
+      initializedSelection.current = cartIds.length > 0;
+      return;
+    }
+
+    setSelectedCourseIds((selectedIds) =>
+      selectedIds.filter((courseId) => cartIds.includes(courseId)),
+    );
+  }, [cartCourses]);
+
+  const selectedCourses = cartCourses.filter((course) =>
+    selectedCourseIds.includes(course.id),
+  );
+  const subtotal = selectedCourses.reduce(
     (total, course) => total + course.priceAmount,
     0,
   );
+  const allSelected =
+    cartCourses.length > 0 && selectedCourseIds.length === cartCourses.length;
 
   const removeCourse = (courseId: number) => {
     try {
@@ -49,6 +69,27 @@ export default function CartContent() {
     } catch (removeError) {
       setActionError(getErrorMessage(removeError));
     }
+  };
+
+  const toggleCourse = (courseId: number) => {
+    setSelectedCourseIds((selectedIds) =>
+      selectedIds.includes(courseId)
+        ? selectedIds.filter((id) => id !== courseId)
+        : [...selectedIds, courseId],
+    );
+  };
+
+  const toggleAll = () => {
+    setSelectedCourseIds(
+      allSelected ? [] : cartCourses.map((course) => course.id),
+    );
+  };
+
+  const continueToCheckout = () => {
+    if (selectedCourseIds.length === 0) return;
+    router.push(
+      `/checkout?courseIds=${selectedCourseIds.join(",")}`,
+    );
   };
 
   if (!store && !error) {
@@ -68,35 +109,55 @@ export default function CartContent() {
             </Link>
           </div>
         ) : (
-          cartCourses.map((course) => (
-            <article className={styles.item} key={course.id}>
-              <Link
-                className={styles.cover}
-                href={`/courses/${course.id}`}
-                style={{ backgroundImage: `url("${course.image}")` }}
-                aria-label={`Xem ${t(course.titleKey)}`}
-              >
-                <span>{course.mark}</span>
-              </Link>
-              <div className={styles.itemDetails}>
-                <Link href={`/courses/${course.id}`}>
-                  <h2>{t(course.titleKey)}</h2>
-                </Link>
-                <p>{course.instructor}</p>
-                <span>{course.rating} ★ · {course.reviews} đánh giá</span>
-              </div>
-              <div className={styles.itemActions}>
-                <strong>{course.price}</strong>
-                <button
-                  type="button"
-                  onClick={() => removeCourse(course.id)}
-                  aria-label={`Xóa ${t(course.titleKey)} khỏi giỏ hàng`}
+          <>
+            <label className={styles.selectAll}>
+              <input
+                type="checkbox"
+                checked={allSelected}
+                onChange={toggleAll}
+              />
+              <span>
+                Chọn tất cả ({selectedCourseIds.length}/{cartCourses.length})
+              </span>
+            </label>
+            {cartCourses.map((course) => (
+              <article className={styles.item} key={course.id}>
+                <label className={styles.checkbox}>
+                  <input
+                    type="checkbox"
+                    checked={selectedCourseIds.includes(course.id)}
+                    onChange={() => toggleCourse(course.id)}
+                    aria-label={`Chọn ${t(course.titleKey)} để thanh toán`}
+                  />
+                </label>
+                <Link
+                  className={styles.cover}
+                  href={`/courses/${course.id}`}
+                  style={{ backgroundImage: `url("${course.image}")` }}
+                  aria-label={`Xem ${t(course.titleKey)}`}
                 >
-                  Xóa
-                </button>
-              </div>
-            </article>
-          ))
+                  <span>{course.mark}</span>
+                </Link>
+                <div className={styles.itemDetails}>
+                  <Link href={`/courses/${course.id}`}>
+                    <h2>{t(course.titleKey)}</h2>
+                  </Link>
+                  <p>{course.instructor}</p>
+                  <span>{course.rating} ★ · {course.reviews} đánh giá</span>
+                </div>
+                <div className={styles.itemActions}>
+                  <strong>{course.price}</strong>
+                  <button
+                    type="button"
+                    onClick={() => removeCourse(course.id)}
+                    aria-label={`Xóa ${t(course.titleKey)} khỏi giỏ hàng`}
+                  >
+                    Xóa
+                  </button>
+                </div>
+              </article>
+            ))}
+          </>
         )}
       </section>
 
@@ -107,9 +168,14 @@ export default function CartContent() {
             <span>Tạm tính</span>
             <strong>{formatPrice(subtotal)}</strong>
           </p>
-          <Link className={styles.primaryLink} href="/checkout">
+          <button
+            className={styles.primaryLink}
+            type="button"
+            onClick={continueToCheckout}
+            disabled={selectedCourseIds.length === 0}
+          >
             Tiếp tục thanh toán
-          </Link>
+          </button>
           <Link className={styles.secondaryLink} href="/courses">
             Tiếp tục khám phá
           </Link>

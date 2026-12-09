@@ -1,5 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import AccountHeaderActions from "./account-header-actions";
+import SiteFooter from "./site-footer";
 import styles from "./student-shell.module.css";
 
 type StudentShellProps = {
@@ -29,8 +31,10 @@ export default function StudentShell({
             <Link href="/certificates">Chứng chỉ</Link>
             <Link href="/profile">Hồ sơ</Link>
           </nav>
+          <AccountHeaderActions showCartLink={false} compactLinks />
         </div>
       </header>
+
       <main className={styles.main}>
         <div className={styles.pageHeading}>
           <h1>{title}</h1>
@@ -38,6 +42,8 @@ export default function StudentShell({
         </div>
         {children}
       </main>
+
+      <SiteFooter />
     </div>
   );
 }

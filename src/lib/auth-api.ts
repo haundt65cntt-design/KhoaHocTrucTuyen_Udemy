@@ -1,3 +1,5 @@
+import { apiRequest, ApiRequestError } from "../services/api";
+
 type RequestOptions = {
   method: "GET" | "POST";
   body?: unknown;
@@ -15,13 +17,6 @@ export class AuthApiError extends Error {
     super(code);
     this.name = "AuthApiError";
   }
-}
-
-function apiUrl() {
-  return (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3001").replace(
-    /\/+$/,
-    "",
-  );
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -89,39 +84,25 @@ function errorCodeFor(status: number, body: unknown) {
 }
 
 async function requestApi(path: string, options: RequestOptions) {
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-  };
-  if (options.token) {
-    headers.Authorization = `Bearer ${options.token}`;
-  }
-
-  const response = await fetch(`${apiUrl()}${path}`, {
-    method: options.method,
-    headers,
-    body:
-      options.body === undefined ? undefined : JSON.stringify(options.body),
-    cache: "no-store",
-  });
-
-  let responseBody: unknown;
   try {
-    responseBody = await response.json();
-  } catch {
-    if (response.ok) {
-      throw new AuthApiError("AUTH_INVALID_RESPONSE", response.status);
+    return await apiRequest<unknown>(path, {
+      method: options.method,
+      body:
+        options.body === undefined ? undefined : JSON.stringify(options.body),
+      cache: "no-store",
+    });
+  } catch (error) {
+    if (!(error instanceof ApiRequestError)) {
+      throw error;
     }
-    responseBody = null;
-  }
-
-  if (!response.ok) {
-    if (options.token && response.status === 401) {
+    if (options.token && error.status === 401) {
       clearAccessToken();
     }
-    throw new AuthApiError(errorCodeFor(response.status, responseBody), response.status);
+    throw new AuthApiError(
+      errorCodeFor(error.status, error.data),
+      error.status,
+    );
   }
-
-  return responseBody;
 }
 
 export type AuthUser = {

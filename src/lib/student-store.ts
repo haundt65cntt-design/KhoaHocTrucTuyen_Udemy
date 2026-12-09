@@ -1,3 +1,6 @@
+export type StudentOrderStatus = "pending" | "approved" | "rejected";
+export type StudentPaymentMethod = "MOMO" | "ZALOPAY" | "BANK";
+
 export type StudentOrder = {
   id: string;
   courseIds: number[];
@@ -6,6 +9,12 @@ export type StudentOrder = {
   total: number;
   couponCode: string | null;
   createdAt: string;
+  status?: StudentOrderStatus;
+  buyerName?: string;
+  buyerEmail?: string;
+  paymentMethod?: StudentPaymentMethod;
+  paymentRef?: string;
+  billingCountry?: string;
 };
 
 export type PurchasedCourse = {
@@ -89,7 +98,19 @@ function isOrder(value: unknown): value is StudentOrder {
     typeof value.total === "number" &&
     Number.isFinite(value.total) &&
     (value.couponCode === null || typeof value.couponCode === "string") &&
-    typeof value.createdAt === "string"
+    typeof value.createdAt === "string" &&
+    (value.status === undefined ||
+      value.status === "pending" ||
+      value.status === "approved" ||
+      value.status === "rejected") &&
+    (value.buyerName === undefined || typeof value.buyerName === "string") &&
+    (value.buyerEmail === undefined || typeof value.buyerEmail === "string") &&
+    (value.paymentMethod === undefined ||
+      value.paymentMethod === "MOMO" ||
+      value.paymentMethod === "ZALOPAY" ||
+      value.paymentMethod === "BANK") &&
+    (value.paymentRef === undefined || typeof value.paymentRef === "string") &&
+    (value.billingCountry === undefined || typeof value.billingCountry === "string")
   );
 }
 
@@ -224,12 +245,35 @@ export function saveStudentStore(store: StudentStore): void {
   window.dispatchEvent(new Event(STORE_CHANGE_EVENT));
 }
 
+export function getOrderApprovalStatus(order: StudentOrder): StudentOrderStatus {
+  return order.status ?? "approved";
+}
+
+export function getCoursePurchaseStatus(
+  store: StudentStore | null | undefined,
+  courseId: number,
+): StudentOrderStatus | "none" {
+  if (!store) return "none";
+  const matches = store.purchases.filter((item) => item.courseId === courseId);
+  if (matches.length === 0) return "none";
+
+  let latestStatus: StudentOrderStatus = "rejected";
+  for (const purchase of matches) {
+    const order = store.orders.find((o) => o.id === purchase.orderId);
+    const status = order ? getOrderApprovalStatus(order) : "approved";
+    if (status === "approved") return "approved";
+    if (status === "pending") latestStatus = "pending";
+  }
+  return latestStatus;
+}
+
 export function addCourseToCart(
   courseId: number,
 ): "added" | "already-in-cart" | "already-owned" {
   const store = readStudentStore();
+  const status = getCoursePurchaseStatus(store, courseId);
 
-  if (store.purchases.some((purchase) => purchase.courseId === courseId)) {
+  if (status === "approved" || status === "pending") {
     return "already-owned";
   }
   if (store.cartCourseIds.includes(courseId)) {
@@ -258,37 +302,87 @@ export function placeDemoOrder(input: {
   discount: number;
   total: number;
   couponCode: string | null;
+  courseIds?: number[];
+  buyerName?: string;
+  buyerEmail?: string;
+  paymentMethod?: StudentPaymentMethod;
+  paymentRef?: string;
+  billingCountry?: string;
 }): StudentStore {
   const store = readStudentStore();
-  if (store.cartCourseIds.length === 0) {
+  const selectedCourseIds = input.courseIds
+    ? input.courseIds
+    : store.cartCourseIds;
+  if (selectedCourseIds.length === 0) {
     throw new Error("Giỏ hàng đang trống.");
   }
 
   const orderId = `demo-${Date.now()}`;
   const createdAt = new Date().toISOString();
-  const purchasedCourseIds = store.cartCourseIds.filter(
-    (courseId) =>
-      !store.purchases.some((purchase) => purchase.courseId === courseId),
-  );
+  const purchasedCourseIds = selectedCourseIds.filter((courseId) => {
+    const currentStatus = getCoursePurchaseStatus(store, courseId);
+    return currentStatus === "none" || currentStatus === "rejected";
+  });
+  if (purchasedCourseIds.length === 0) {
+    throw new Error("Các khóa học này đã được đặt hoặc đã sở hữu.");
+  }
+
   const order: StudentOrder = {
     id: orderId,
     courseIds: purchasedCourseIds,
-    ...input,
+    subtotal: input.subtotal,
+    discount: input.discount,
+    total: input.total,
+    couponCode: input.couponCode,
     createdAt,
+    status: "pending",
+    buyerName: input.buyerName,
+    buyerEmail: input.buyerEmail,
+    paymentMethod: input.paymentMethod ?? "MOMO",
+    paymentRef: input.paymentRef,
+    billingCountry: input.billingCountry ?? "Việt Nam",
   };
+
+  const nextPurchases = [
+    ...store.purchases.filter(
+      (purchase) => !purchasedCourseIds.includes(purchase.courseId),
+    ),
+    ...purchasedCourseIds.map((courseId) => ({
+      courseId,
+      purchasedAt: createdAt,
+      orderId,
+    })),
+  ];
 
   const nextStore: StudentStore = {
     ...store,
-    cartCourseIds: [],
+    cartCourseIds: store.cartCourseIds.filter(
+      (courseId) => !selectedCourseIds.includes(courseId),
+    ),
     orders: [...store.orders, order],
-    purchases: [
-      ...store.purchases,
-      ...purchasedCourseIds.map((courseId) => ({
-        courseId,
-        purchasedAt: createdAt,
-        orderId,
-      })),
-    ],
+    purchases: nextPurchases,
+  };
+  saveStudentStore(nextStore);
+  return nextStore;
+}
+
+export function setStudentOrderStatus(
+  orderId: string,
+  status: StudentOrderStatus,
+): StudentStore | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  const store = readStudentStore();
+  const exists = store.orders.some((order) => order.id === orderId);
+  if (!exists) {
+    return null;
+  }
+  const nextStore: StudentStore = {
+    ...store,
+    orders: store.orders.map((order) =>
+      order.id === orderId ? { ...order, status } : order,
+    ),
   };
   saveStudentStore(nextStore);
   return nextStore;

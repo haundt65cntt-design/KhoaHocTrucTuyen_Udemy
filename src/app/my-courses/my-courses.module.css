@@ -85,6 +85,82 @@
   background: #401b9c;
 }
 
+.actionRow {
+  margin-top: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.actionRow .primaryLink {
+  margin-top: 0;
+}
+
+.secondaryButton {
+  min-height: 42px;
+  padding: 0 14px;
+  border: 1px solid #d1d7dc;
+  background: #fff;
+  color: #1c1d1f;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.secondaryButton:hover {
+  background: #f7f8fa;
+}
+
+.pendingBadge,
+.rejectedBadge {
+  margin-top: 12px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.pendingBadge {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.rejectedBadge {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.pendingNote {
+  margin-top: 10px;
+  color: #6a6f73;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.refundForm {
+  width: 100%;
+  margin-top: 12px;
+  padding: 12px;
+  display: grid;
+  gap: 8px;
+  border: 1px solid #d1d7dc;
+  background: #f7f8fa;
+}
+
+.refundForm input {
+  width: 100%;
+  min-height: 38px;
+  padding: 0 10px;
+  border: 1px solid #6a6f73;
+  background: #fff;
+}
+
+.refundActions {
+  display: flex;
+  gap: 8px;
+}
+
 .empty {
   padding: 36px;
   display: grid;

@@ -11,7 +11,6 @@ import {
   Stack,
   Avatar,
   Chip,
-  IconButton,
 } from "@mui/material";
 import {
   Save as SaveIcon,
@@ -40,14 +39,18 @@ export default function InstructorProfilePage() {
   const [skillInput, setSkillInput] = useState(""); // State lưu giá trị ô nhập kỹ năng mới
 
   useEffect(() => {
-    const savedProfile = localStorage.getItem("instructor_profile");
-    if (savedProfile) {
-      try {
-        setProfile(JSON.parse(savedProfile));
-      } catch (e) {
-        console.error("Lỗi đọc dữ liệu", e);
+    const task = window.setTimeout(() => {
+      const savedProfile = localStorage.getItem("instructor_profile");
+      if (savedProfile) {
+        try {
+          setProfile(JSON.parse(savedProfile));
+        } catch (e) {
+          console.error("Lỗi đọc dữ liệu", e);
+        }
       }
-    }
+    }, 0);
+
+    return () => window.clearTimeout(task);
   }, []);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {

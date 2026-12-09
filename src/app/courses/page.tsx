@@ -8,13 +8,7 @@ export const metadata: Metadata = {
   description: "Tìm, lọc và sắp xếp các khóa học trực tuyến.",
 };
 
-type CoursesPageProps = {
-  searchParams: Promise<{ q?: string | string[] }>;
-};
-
-export default function CoursesPage({
-  searchParams,
-}: CoursesPageProps) {
+export default function CoursesPage() {
   return (
     <Suspense
       fallback={
@@ -23,16 +17,7 @@ export default function CoursesPage({
         </main>
       }
     >
-      <CourseListingFromSearchParams searchParams={searchParams} />
+      <CourseListing />
     </Suspense>
   );
-}
-
-async function CourseListingFromSearchParams({
-  searchParams,
-}: CoursesPageProps) {
-  const { q } = await searchParams;
-  const initialQuery = Array.isArray(q) ? (q[0] ?? "") : (q ?? "");
-
-  return <CourseListing key={initialQuery} initialQuery={initialQuery} />;
 }
