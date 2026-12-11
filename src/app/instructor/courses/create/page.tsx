@@ -1,17 +1,19 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Alert,
   Box,
   Button,
   Checkbox,
+  Chip,
   Container,
   Divider,
   FormControl,
   FormControlLabel,
   IconButton,
   InputLabel,
+  LinearProgress,
   MenuItem,
   Paper,
   Select,
@@ -22,6 +24,7 @@ import {
 import {
   Add as AddIcon,
   ArrowBack as ArrowBackIcon,
+  CloudUpload as CloudUploadIcon,
   Delete as DeleteIcon,
   Save as SaveIcon,
   VideoLibrary as VideoIcon,
@@ -31,6 +34,11 @@ import { useRouter } from "next/navigation";
 import { saveMedia } from "../../../../lib/media-store";
 import { useAuthSession } from "../../../../lib/use-auth-session";
 import { INSTRUCTOR_COURSES_EVENT } from "../../../../lib/use-catalog-courses";
+import {
+  getLessonPlayback,
+  uploadAndProcessLessonVideo,
+  type VideoStatus,
+} from "../../../../services/vod-api";
 
 const categories = [
   "Phát triển/Lập trình",
@@ -50,6 +58,10 @@ const categories = [
 
 interface LectureItem {
   id: string;
+  vodLessonId?: string;
+  videoStatus?: VideoStatus;
+  uploadProgress?: number;
+  vodError?: string;
   title: string;
   duration: string;
   type: "video" | "article";
@@ -306,6 +318,122 @@ export default function CreateCoursePage() {
     tempVideo.src = objectUrl;
   };
 
+  const pollTimersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    const timers = pollTimersRef.current;
+    return () => {
+      timers.forEach((timerId) => window.clearTimeout(timerId));
+    };
+  }, []);
+
+  const parseDurationToSeconds = (value: string) => {
+    const parts = value.split(":").map((part) => Number(part.trim()));
+    if (parts.some((n) => !Number.isFinite(n) || n < 0)) return undefined;
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    return undefined;
+  };
+
+  const pollVodStatus = (
+    sectionId: string,
+    lectureId: string,
+    vodLessonId: string,
+  ) => {
+    const timerId = window.setTimeout(async () => {
+      try {
+        const playback = await getLessonPlayback(vodLessonId);
+        setSections((prev) =>
+          prev.map((s) =>
+            s.id === sectionId
+              ? {
+                  ...s,
+                  lectures: s.lectures.map((l) =>
+                    l.id === lectureId
+                      ? {
+                          ...l,
+                          videoStatus: playback.videoStatus,
+                          videoUrl:
+                            playback.videoStatus === "READY" &&
+                            playback.manifestUrl
+                              ? playback.manifestUrl
+                              : l.videoUrl,
+                        }
+                      : l
+                  ),
+                }
+              : s
+          )
+        );
+
+        if (
+          playback.videoStatus === "UPLOADING" ||
+          playback.videoStatus === "PROCESSING"
+        ) {
+          pollVodStatus(sectionId, lectureId, vodLessonId);
+        }
+      } catch {
+        // Keep current status if user lacks student enrollment or transient error occurs during polling
+      }
+    }, 4000);
+    pollTimersRef.current.push(timerId);
+  };
+
+  const handleVodUpload = async (sectionId: string, lectureId: string) => {
+    const targetLecture = sections
+      .find((s) => s.id === sectionId)
+      ?.lectures.find((l) => l.id === lectureId);
+    const vodLessonId = targetLecture?.vodLessonId?.trim();
+    if (!targetLecture?.videoFile || !vodLessonId) {
+      return;
+    }
+
+    const patchLecture = (patch: Partial<LectureItem>) => {
+      setSections((prev) =>
+        prev.map((s) =>
+          s.id === sectionId
+            ? {
+                ...s,
+                lectures: s.lectures.map((l) =>
+                  l.id === lectureId ? { ...l, ...patch } : l
+                ),
+              }
+            : s
+        )
+      );
+    };
+
+    patchLecture({
+      vodError: "",
+      uploadProgress: 0,
+      videoStatus: "UPLOADING",
+    });
+
+    try {
+      await uploadAndProcessLessonVideo({
+        lessonId: vodLessonId,
+        file: targetLecture.videoFile,
+        durationSeconds: parseDurationToSeconds(targetLecture.duration),
+        onStatusChange: (status) => patchLecture({ videoStatus: status }),
+        onProgress: (percent) => patchLecture({ uploadProgress: percent }),
+      });
+      patchLecture({
+        videoStatus: "PROCESSING",
+        uploadProgress: 100,
+        videoUrl: `/vod/lessons/${encodeURIComponent(vodLessonId)}/hls/master.m3u8`,
+      });
+      pollVodStatus(sectionId, lectureId, vodLessonId);
+    } catch (err) {
+      patchLecture({
+        videoStatus: "FAILED",
+        vodError:
+          err instanceof Error
+            ? err.message
+            : "Không thể upload video lên R2/HLS.",
+      });
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaveError("");
@@ -324,12 +452,32 @@ export default function CreateCoursePage() {
           lectures: await Promise.all(
             section.lectures.map(async (lecture) => {
               let videoUrl = lecture.videoUrl;
-              if (lecture.videoFile) {
+              let videoStatus = lecture.videoStatus;
+              const trimmedVodId = lecture.vodLessonId?.trim();
+
+              if (lecture.videoFile && trimmedVodId) {
+                if (videoStatus !== "READY" && videoStatus !== "PROCESSING") {
+                  await uploadAndProcessLessonVideo({
+                    lessonId: trimmedVodId,
+                    file: lecture.videoFile,
+                    durationSeconds: parseDurationToSeconds(lecture.duration),
+                  });
+                  videoStatus = "PROCESSING";
+                }
+                videoUrl =
+                  videoUrl && !videoUrl.startsWith("media:")
+                    ? videoUrl
+                    : `/vod/lessons/${encodeURIComponent(trimmedVodId)}/hls/master.m3u8`;
+              } else if (lecture.videoFile) {
                 videoUrl = `media:lecture:${courseId}:${lecture.id}`;
                 await saveMedia(videoUrl, lecture.videoFile);
               }
               return {
                 ...lecture,
+                vodLessonId: trimmedVodId || undefined,
+                videoStatus,
+                uploadProgress: undefined,
+                vodError: undefined,
                 videoUrl,
                 videoPreviewUrl: lecture.videoFile
                   ? undefined
@@ -883,33 +1031,101 @@ export default function CreateCoursePage() {
                           />
 
                           {lecture.type === "video" && (
-                            <Stack spacing={1} sx={{ minWidth: { md: 220 } }}>
-                              <Button
-                                component="label"
-                                variant="outlined"
-                                size="small"
-                                startIcon={<VideoIcon />}
-                              >
-                                {lecture.videoFileName
-                                  ? "Đổi video"
-                                  : "Chọn video"}
-                                <input
-                                  type="file"
-                                  accept="video/*"
-                                  hidden
+                            <Stack spacing={1} sx={{ minWidth: { md: 250 } }}>
+                              <Stack direction="row" spacing={1}>
+                                <TextField
+                                  size="small"
+                                  label="Lesson ID (VOD)"
+                                  placeholder="vd: 1"
+                                  value={lecture.vodLessonId ?? ""}
                                   onChange={(e) =>
-                                    handleVideoFileChange(
+                                    handleLectureChange(
                                       section.id,
                                       lecture.id,
-                                      e.target.files?.[0]
+                                      "vodLessonId",
+                                      e.target.value
                                     )
                                   }
+                                  sx={{ width: 120 }}
                                 />
-                              </Button>
+                                <Button
+                                  component="label"
+                                  variant="outlined"
+                                  size="small"
+                                  startIcon={<VideoIcon />}
+                                  sx={{ whiteSpace: "nowrap" }}
+                                >
+                                  {lecture.videoFileName
+                                    ? "Đổi video"
+                                    : "Chọn video"}
+                                  <input
+                                    type="file"
+                                    accept="video/*"
+                                    hidden
+                                    onChange={(e) =>
+                                      handleVideoFileChange(
+                                        section.id,
+                                        lecture.id,
+                                        e.target.files?.[0]
+                                      )
+                                    }
+                                  />
+                                </Button>
+                              </Stack>
 
                               {lecture.videoFileName && (
                                 <Typography variant="caption" noWrap>
                                   {lecture.videoFileName}
+                                </Typography>
+                              )}
+
+                              {lecture.videoFile && lecture.vodLessonId?.trim() && (
+                                <Button
+                                  variant="contained"
+                                  size="small"
+                                  startIcon={<CloudUploadIcon />}
+                                  disabled={
+                                    lecture.videoStatus === "UPLOADING" ||
+                                    lecture.videoStatus === "PROCESSING"
+                                  }
+                                  onClick={() =>
+                                    void handleVodUpload(section.id, lecture.id)
+                                  }
+                                  sx={{ textTransform: "none" }}
+                                >
+                                  {lecture.videoStatus === "UPLOADING"
+                                    ? `Đang tải R2 (${lecture.uploadProgress ?? 0}%)`
+                                    : lecture.videoStatus === "PROCESSING"
+                                      ? "Đang nén HLS..."
+                                      : "Upload R2 & Nén HLS"}
+                                </Button>
+                              )}
+
+                              {lecture.videoStatus === "UPLOADING" && (
+                                <LinearProgress
+                                  variant="determinate"
+                                  value={lecture.uploadProgress ?? 0}
+                                />
+                              )}
+
+                              {lecture.videoStatus && (
+                                <Chip
+                                  size="small"
+                                  label={`VOD: ${lecture.videoStatus}`}
+                                  color={
+                                    lecture.videoStatus === "READY"
+                                      ? "success"
+                                      : lecture.videoStatus === "FAILED"
+                                        ? "error"
+                                        : "info"
+                                  }
+                                  sx={{ alignSelf: "flex-start" }}
+                                />
+                              )}
+
+                              {lecture.vodError && (
+                                <Typography variant="caption" color="error">
+                                  {lecture.vodError}
                                 </Typography>
                               )}
                             </Stack>

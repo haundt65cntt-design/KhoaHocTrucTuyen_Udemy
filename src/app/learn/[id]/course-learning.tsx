@@ -1,8 +1,9 @@
 "use client";
 
-import { type FormEvent, useMemo, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import CheckCircleRoundedIcon from "@mui/icons-material/CheckCircleRounded";
+import HlsVideoPlayer from "../../../components/hls-video-player";
 import { useLanguage } from "../../../i18n/language-provider";
 import { getCourseLessons } from "../../../lib/course-lessons";
 import {
@@ -12,6 +13,13 @@ import {
 } from "../../../lib/student-store";
 import { useStudentStore } from "../../../lib/use-student-store";
 import type { Course, CourseDetails } from "../../../lib/course-catalog";
+import { ApiRequestError } from "../../../services/api";
+import {
+  getLessonPlayback,
+  resolvePlaybackManifestUrl,
+  saveLessonProgress,
+  type PlaybackResponse,
+} from "../../../services/vod-api";
 import styles from "./learning.module.css";
 
 type VideoSource =
@@ -96,6 +104,18 @@ export default function CourseLearning({
   >({});
   const [videoError, setVideoError] = useState("");
   const [actionError, setActionError] = useState("");
+  const [vodState, setVodState] = useState<{
+    lessonId: string;
+    loading: boolean;
+    playback: PlaybackResponse | null;
+    error: string;
+  }>({
+    lessonId: "",
+    loading: false,
+    playback: null,
+    error: "",
+  });
+  const [vodReloadNonce, setVodReloadNonce] = useState(0);
 
   const progress = store?.progress.find((item) => item.courseId === course.id);
   const completedLessonIds = progress?.completedLessonIds ?? [];
@@ -107,16 +127,33 @@ export default function CourseLearning({
       : lessons[0]?.id ?? "");
   const activeLesson =
     lessons.find((lesson) => lesson.id === activeLessonId) ?? lessons[0];
+  const activeVodLessonId = activeLesson?.vodLessonId
+    ? String(activeLesson.vodLessonId)
+    : "";
   const lessonVideoUrl = activeLesson?.videoUrl;
   const savedVideoUrl = lessonVideoUrl?.startsWith("media:")
     ? resolvedMedia[lessonVideoUrl]
-    : lessonVideoUrl?.startsWith("http://") ||
-        lessonVideoUrl?.startsWith("https://")
-      ? lessonVideoUrl
+    : lessonVideoUrl?.startsWith("/")
+      ? resolvePlaybackManifestUrl(lessonVideoUrl)
+      : lessonVideoUrl?.startsWith("http://") ||
+          lessonVideoUrl?.startsWith("https://")
+        ? lessonVideoUrl
+        : undefined;
+  const activeVodPlayback =
+    activeVodLessonId && vodState.lessonId === activeVodLessonId
+      ? vodState.playback
+      : null;
+  const vodManifestSrc =
+    activeVodPlayback?.videoStatus === "READY" && activeVodPlayback.manifestUrl
+      ? resolvePlaybackManifestUrl(activeVodPlayback.manifestUrl)
       : undefined;
   const activeVideoSource = activeLesson
     ? activeVideoSources[activeLesson.id] ??
-      (savedVideoUrl ? { type: "file" as const, src: savedVideoUrl } : undefined)
+      (vodManifestSrc
+        ? { type: "file" as const, src: vodManifestSrc }
+        : savedVideoUrl
+          ? { type: "file" as const, src: savedVideoUrl }
+          : undefined)
     : undefined;
   const completedCount = lessons.filter((lesson) =>
     completedLessonIds.includes(lesson.id),
@@ -125,6 +162,71 @@ export default function CourseLearning({
     lessons.length === 0 ? 0 : Math.round((completedCount / lessons.length) * 100);
   const purchaseStatus = getCoursePurchaseStatus(store, course.id);
   const isEnrolled = purchaseStatus === "approved";
+
+  useEffect(() => {
+    if (!isEnrolled || !activeVodLessonId) {
+      return;
+    }
+
+    let cancelled = false;
+    let pollTimer: number | undefined;
+
+    const loadPlayback = async () => {
+      try {
+        const playback = await getLessonPlayback(activeVodLessonId);
+        if (cancelled) return;
+        setVodState({
+          lessonId: activeVodLessonId,
+          loading: false,
+          playback,
+          error: "",
+        });
+        if (
+          playback.videoStatus === "UPLOADING" ||
+          playback.videoStatus === "PROCESSING"
+        ) {
+          pollTimer = window.setTimeout(() => {
+            void loadPlayback();
+          }, 5000);
+        }
+      } catch (err) {
+        if (cancelled) return;
+        const message =
+          err instanceof ApiRequestError &&
+          (err.status === 401 || err.status === 403)
+            ? "Bạn chưa có quyền xem video này trên máy chủ (cần đăng nhập và hoàn tất ghi danh khóa học)."
+            : err instanceof Error
+              ? err.message
+              : "Không thể tải thông tin phát video từ máy chủ.";
+        setVodState({
+          lessonId: activeVodLessonId,
+          loading: false,
+          playback: null,
+          error: message,
+        });
+      }
+    };
+
+    void loadPlayback();
+
+    return () => {
+      cancelled = true;
+      if (pollTimer !== undefined) {
+        window.clearTimeout(pollTimer);
+      }
+    };
+  }, [activeVodLessonId, isEnrolled, vodReloadNonce]);
+
+  const handleVodProgress = useCallback(
+    (currentTime: number, duration: number) => {
+      if (!activeVodLessonId) return;
+      void saveLessonProgress(activeVodLessonId, {
+        currentTime,
+        duration,
+      }).catch(() => {});
+    },
+    [activeVodLessonId],
+  );
 
   const updateProgress = (nextProgress: CourseProgress) => {
     try {
@@ -248,7 +350,7 @@ export default function CourseLearning({
           <>
             <div className={styles.player}>
               {activeVideoSource?.type === "file" ? (
-                <video
+                <HlsVideoPlayer
                   key={activeVideoSource.src}
                   className={styles.video}
                   src={activeVideoSource.src}
@@ -257,19 +359,11 @@ export default function CourseLearning({
                       ? resolvedMedia[course.image] ?? undefined
                       : course.image
                   }
-                  controls
-                  playsInline
-                  preload="metadata"
-                  crossOrigin="use-credentials"
-                  aria-label={`Video bài học: ${activeLesson.title}`}
-                  onError={() =>
-                    setVideoError(
-                      "Không thể tải video. Kiểm tra URL, định dạng và quyền truy cập của nguồn.",
-                    )
-                  }
-                >
-                  Trình duyệt của bạn không hỗ trợ phát video.
-                </video>
+                  initialPositionSec={activeVodPlayback?.lastPositionSec ?? 0}
+                  ariaLabel={`Video bài học: ${activeLesson.title}`}
+                  onProgress={activeVodLessonId ? handleVodProgress : undefined}
+                  onError={(message) => setVideoError(message)}
+                />
               ) : activeVideoSource?.type === "embed" ? (
                 <iframe
                   key={activeVideoSource.src}
@@ -280,10 +374,43 @@ export default function CourseLearning({
                   allowFullScreen
                   loading="lazy"
                 />
+              ) : activeVodLessonId &&
+                vodState.lessonId === activeVodLessonId &&
+                vodState.error ? (
+                <div className={styles.playerPlaceholder}>
+                  <p>Không thể phát video bài học</p>
+                  <span>{vodState.error}</span>
+                  <button
+                    type="button"
+                    onClick={() => setVodReloadNonce((n) => n + 1)}
+                    style={{
+                      marginTop: "10px",
+                      padding: "6px 14px",
+                      cursor: "pointer",
+                    }}
+                  >
+                    Thử lại
+                  </button>
+                </div>
+              ) : activeVodLessonId &&
+                activeVodPlayback &&
+                activeVodPlayback.videoStatus !== "READY" ? (
+                <div className={styles.playerPlaceholder}>
+                  <p>
+                    {activeVodPlayback.videoStatus === "FAILED"
+                      ? "Xử lý video thất bại"
+                      : "Video đang được xử lý HLS"}
+                  </p>
+                  <span>
+                    {activeVodPlayback.videoStatus === "FAILED"
+                      ? "Vui lòng liên hệ giảng viên để tải lại video."
+                      : `Trạng thái hiện tại: ${activeVodPlayback.videoStatus}. Hệ thống sẽ tự kiểm tra lại...`}
+                  </span>
+                </div>
               ) : (
                 <div className={styles.playerPlaceholder}>
                   <p>Chưa có video cho bài học này</p>
-                  <span>Dán URL MP4, YouTube hoặc Vimeo để bắt đầu xem.</span>
+                  <span>Dán URL MP4, HLS (.m3u8), YouTube hoặc Vimeo để bắt đầu xem.</span>
                 </div>
               )}
             </div>

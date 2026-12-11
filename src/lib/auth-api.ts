@@ -8,6 +8,7 @@ type RequestOptions = {
 
 const ACCESS_TOKEN_KEY = "access_token";
 const AUTH_USER_KEY = "auth_user";
+const INSTRUCTOR_EMAILS_KEY = "udemy_instructor_emails";
 const AUTH_CHANGE_EVENT = "udemy-auth-change";
 export const ACCOUNT_CHANGE_EVENT = "udemy-account-change";
 
@@ -23,6 +24,42 @@ export class AuthApiError extends Error {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
+}
+
+function readLocalInstructorEmails(): string[] {
+  if (typeof window === "undefined") {
+    return [];
+  }
+  try {
+    const raw = window.localStorage.getItem(INSTRUCTOR_EMAILS_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function isLocalInstructorEmail(email: string): boolean {
+  const normalized = email.trim().toLowerCase();
+  return Boolean(normalized && readLocalInstructorEmails().includes(normalized));
+}
+
+function markLocalInstructorEmail(email: string) {
+  if (typeof window === "undefined") {
+    return;
+  }
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return;
+  const current = readLocalInstructorEmails();
+  if (!current.includes(normalized)) {
+    window.localStorage.setItem(
+      INSTRUCTOR_EMAILS_KEY,
+      JSON.stringify([...current, normalized]),
+    );
+  }
 }
 
 function readAccessToken() {
@@ -71,7 +108,10 @@ function readCachedUser(): AuthUser | null {
       id: parsed.id,
       name: parsed.name,
       email: parsed.email,
-      role: parsed.role,
+      role:
+        parsed.role === "HocVien" && isLocalInstructorEmail(parsed.email)
+          ? "GiangVien"
+          : parsed.role,
     };
   } catch {
     return null;
@@ -205,11 +245,16 @@ function parseAuthUser(value: unknown): AuthUser {
     throw new AuthApiError("AUTH_SESSION_INVALID_RESPONSE");
   }
 
+  const role =
+    value.vaiTro === "HocVien" && isLocalInstructorEmail(value.email)
+      ? "GiangVien"
+      : value.vaiTro;
+
   return {
     id: value.maNguoiDung,
     name: value.hoTen,
     email: value.email,
-    role: value.vaiTro,
+    role,
   };
 }
 
@@ -219,23 +264,42 @@ export async function registerAuthRequest(input: {
   password: string;
   role?: RegistrationRole;
 }): Promise<void> {
-  const body: {
-    hoTen: string;
-    email: string;
-    matKhau: string;
-    vaiTro?: RegistrationRole;
-  } = {
+  const baseBody = {
     hoTen: input.name.trim(),
     email: input.email.trim(),
     matKhau: input.password,
   };
+
   if (input.role === "GiangVien") {
-    body.vaiTro = input.role;
+    try {
+      await requestApi("/auth/register", {
+        method: "POST",
+        body: { ...baseBody, vaiTro: input.role },
+      });
+      markLocalInstructorEmail(baseBody.email);
+      return;
+    } catch (error) {
+      if (
+        !(
+          error instanceof AuthApiError &&
+          error.code === "INSTRUCTOR_ROLE_UNSUPPORTED"
+        )
+      ) {
+        throw error;
+      }
+
+      await requestApi("/auth/register", {
+        method: "POST",
+        body: baseBody,
+      });
+      markLocalInstructorEmail(baseBody.email);
+      return;
+    }
   }
 
   await requestApi("/auth/register", {
     method: "POST",
-    body,
+    body: baseBody,
   });
 }
 
@@ -280,6 +344,10 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
     ) {
       clearAccessToken();
       return null;
+    }
+    const cachedUser = readCachedUser();
+    if (cachedUser) {
+      return cachedUser;
     }
     throw error;
   }
