@@ -4,8 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useLanguage } from "../../i18n/language-provider";
-import { courses } from "../../lib/course-catalog";
 import { removeCourseFromCart } from "../../lib/student-store";
+import { useCatalogCourses } from "../../lib/use-catalog-courses";
 import { useStudentStore } from "../../lib/use-student-store";
 import styles from "./cart.module.css";
 
@@ -25,6 +25,7 @@ function getErrorMessage(error: unknown) {
 export default function CartContent() {
   const { t } = useLanguage();
   const router = useRouter();
+  const courses = useCatalogCourses();
   const { store, error: loadError } = useStudentStore();
   const [actionError, setActionError] = useState("");
   const [selectedCourseIds, setSelectedCourseIds] = useState<number[]>([]);
@@ -36,7 +37,7 @@ export default function CartContent() {
       (store?.cartCourseIds ?? [])
         .map((courseId) => courses.find((course) => course.id === courseId))
         .filter((course) => course !== undefined),
-    [store],
+    [courses, store],
   );
 
   useEffect(() => {
@@ -120,27 +121,29 @@ export default function CartContent() {
                 Chọn tất cả ({selectedCourseIds.length}/{cartCourses.length})
               </span>
             </label>
-            {cartCourses.map((course) => (
+            {cartCourses.map((course) => {
+              const courseTitle = course.customTitle ?? t(course.titleKey);
+              return (
               <article className={styles.item} key={course.id}>
                 <label className={styles.checkbox}>
                   <input
                     type="checkbox"
                     checked={selectedCourseIds.includes(course.id)}
                     onChange={() => toggleCourse(course.id)}
-                    aria-label={`Chọn ${t(course.titleKey)} để thanh toán`}
+                    aria-label={`Chọn ${courseTitle} để thanh toán`}
                   />
                 </label>
                 <Link
                   className={styles.cover}
                   href={`/courses/${course.id}`}
                   style={{ backgroundImage: `url("${course.image}")` }}
-                  aria-label={`Xem ${t(course.titleKey)}`}
+                  aria-label={`Xem ${courseTitle}`}
                 >
                   <span>{course.mark}</span>
                 </Link>
                 <div className={styles.itemDetails}>
                   <Link href={`/courses/${course.id}`}>
-                    <h2>{t(course.titleKey)}</h2>
+                    <h2>{courseTitle}</h2>
                   </Link>
                   <p>{course.instructor}</p>
                   <span>{course.rating} ★ · {course.reviews} đánh giá</span>
@@ -150,13 +153,14 @@ export default function CartContent() {
                   <button
                     type="button"
                     onClick={() => removeCourse(course.id)}
-                    aria-label={`Xóa ${t(course.titleKey)} khỏi giỏ hàng`}
+                    aria-label={`Xóa ${courseTitle} khỏi giỏ hàng`}
                   >
                     Xóa
                   </button>
                 </div>
               </article>
-            ))}
+              );
+            })}
           </>
         )}
       </section>

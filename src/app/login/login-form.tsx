@@ -6,7 +6,11 @@ import { useRouter } from "next/navigation";
 import SocialAuthButtons from "../../components/social-auth-buttons";
 import styles from "./login.module.css";
 import { useLanguage } from "../../i18n/language-provider";
-import { AuthApiError, loginAuthRequest } from "../../lib/auth-api";
+import {
+  AuthApiError,
+  getInstructorReturnPath,
+  loginAuthRequest,
+} from "../../lib/auth-api";
 
 type LoginStep = "email" | "password";
 
@@ -35,11 +39,12 @@ export default function LoginForm() {
     try {
       const user = await loginAuthRequest(email, password);
       const destination =
-        user.role === "GiangVien"
+        getInstructorReturnPath() ??
+        (user.role === "GiangVien"
           ? "/instructor/profile"
           : user.role === "Admin"
             ? "/admin/dashboard"
-            : "/";
+            : "/");
       router.replace(destination);
       router.refresh();
     } catch (error) {
@@ -169,7 +174,17 @@ export default function LoginForm() {
       <div className={styles.accountLinks}>
         <p>
           {t("noAccount")}{" "}
-          <Link href="/signup">
+          <Link
+            href="/signup"
+            onClick={(event) => {
+              const returnPath = getInstructorReturnPath();
+              if (!returnPath) return;
+              event.preventDefault();
+              router.push(
+                `/instructor/register?redirect=${encodeURIComponent(returnPath)}`,
+              );
+            }}
+          >
             {t("register")}
           </Link>
         </p>

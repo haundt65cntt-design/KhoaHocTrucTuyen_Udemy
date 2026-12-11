@@ -5,7 +5,11 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useLanguage } from "../../i18n/language-provider";
 import { submitStudentRefundRequest } from "../../lib/admin-store";
-import { courses } from "../../lib/course-catalog";
+import {
+  toCatalogCourseDetails,
+  useCatalogCourses,
+  useStoredInstructorCourses,
+} from "../../lib/use-catalog-courses";
 import { getCourseLessons } from "../../lib/course-lessons";
 import { getOrderApprovalStatus } from "../../lib/student-store";
 import { useAdminStore } from "../../lib/use-admin-store";
@@ -20,6 +24,8 @@ export default function MyCoursesContent() {
     checkoutParam === "success" || checkoutParam === "pending";
   const { t } = useLanguage();
   const auth = useAuthSession();
+  const courses = useCatalogCourses();
+  const storedCourses = useStoredInstructorCourses();
   const { store: adminStore } = useAdminStore();
   const { store, error } = useStudentStore();
 
@@ -117,9 +123,15 @@ export default function MyCoursesContent() {
               return null;
             }
 
-            const courseTitle = t(course.titleKey);
+            const courseTitle = course.customTitle ?? t(course.titleKey);
             const itemKey = purchase.orderId + course.id;
-            const lessonCount = getCourseLessons(course.id).length;
+            const storedCourse = storedCourses.find(
+              (item) => String(item.id) === String(course.id),
+            );
+            const details = storedCourse
+              ? toCatalogCourseDetails(storedCourse)
+              : undefined;
+            const lessonCount = getCourseLessons(course.id, details).length;
             const progress = store.progress.find(
               (item) => item.courseId === course.id,
             );

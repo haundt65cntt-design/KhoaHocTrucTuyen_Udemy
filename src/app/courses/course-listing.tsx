@@ -7,8 +7,9 @@ import CourseCard from "../../components/course-card";
 import SiteFooter from "../../components/site-footer";
 import SiteHeader from "../../components/site-header";
 import { useLanguage } from "../../i18n/language-provider";
-import { categories, categoryMessages, courses } from "../../lib/course-catalog";
+import { categories, categoryMessages } from "../../lib/course-catalog";
 import { useAuthSession } from "../../lib/use-auth-session";
+import { useCatalogCourses } from "../../lib/use-catalog-courses";
 import styles from "./courses.module.css";
 
 type SortOrder = "popular" | "rating" | "price-low" | "price-high";
@@ -28,6 +29,7 @@ function CourseListingInner({ initialQuery }: CourseListingInnerProps) {
   const { locale, t } = useLanguage();
   const router = useRouter();
   const auth = useAuthSession();
+  const courses = useCatalogCourses();
   const [query, setQuery] = useState(initialQuery);
   const [selectedCategory, setSelectedCategory] = useState("Tất cả");
   const [sortOrder, setSortOrder] = useState<SortOrder>("popular");
@@ -39,7 +41,7 @@ function CourseListingInner({ initialQuery }: CourseListingInnerProps) {
       const matchesCategory =
         selectedCategory === "Tất cả" || course.category === selectedCategory;
       const searchableText = [
-        t(course.titleKey),
+        course.customTitle ?? t(course.titleKey),
         course.instructor,
         t(categoryMessages[course.category]),
       ]
@@ -61,7 +63,7 @@ function CourseListingInner({ initialQuery }: CourseListingInnerProps) {
           return second.studentCount - first.studentCount;
       }
     });
-  }, [locale, query, selectedCategory, sortOrder, t]);
+  }, [courses, locale, query, selectedCategory, sortOrder, t]);
 
   const clearFilters = () => {
     setQuery("");

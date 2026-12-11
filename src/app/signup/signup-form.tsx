@@ -2,14 +2,20 @@
 
 import { FormEvent, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import SocialAuthButtons from "../../components/social-auth-buttons";
 import loginStyles from "../login/login.module.css";
 import styles from "./signup.module.css";
 import { useLanguage } from "../../i18n/language-provider";
-import { AuthApiError, registerAuthRequest } from "../../lib/auth-api";
+import {
+  AuthApiError,
+  getInstructorReturnPath,
+  registerAuthRequest,
+} from "../../lib/auth-api";
 
 export default function SignupForm() {
   const { t } = useLanguage();
+  const router = useRouter();
   const [stage, setStage] = useState<"details" | "success">("details");
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
@@ -51,6 +57,7 @@ export default function SignupForm() {
         name: fullName,
         email,
         password,
+        role: "HocVien",
       });
       setPassword("");
       setStage("success");
@@ -166,7 +173,18 @@ export default function SignupForm() {
 
       <div className={loginStyles.accountLinks}>
         <p>
-          {t("hasAccount")} <Link href="/login">{t("login")}</Link>
+          {t("hasAccount")}{" "}
+          <Link
+            href="/login"
+            onClick={(event) => {
+              const returnPath = getInstructorReturnPath();
+              if (!returnPath) return;
+              event.preventDefault();
+              router.push(`/login?redirect=${encodeURIComponent(returnPath)}`);
+            }}
+          >
+            {t("login")}
+          </Link>
         </p>
       </div>
     </div>

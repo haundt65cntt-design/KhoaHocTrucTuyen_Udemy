@@ -76,12 +76,18 @@ function getVideoSource(value: string): VideoSource {
 export default function CourseLearning({
   course,
   details,
+  resolvedMedia = {},
 }: {
   course: Course;
   details: CourseDetails;
+  resolvedMedia?: Record<string, string>;
 }) {
   const { t } = useLanguage();
-  const lessons = useMemo(() => getCourseLessons(course.id), [course.id]);
+  const courseTitle = course.customTitle ?? t(course.titleKey);
+  const lessons = useMemo(
+    () => getCourseLessons(course.id, details),
+    [course.id, details],
+  );
   const { store, error: loadError } = useStudentStore();
   const [selectedLessonId, setSelectedLessonId] = useState<string | null>(null);
   const [videoUrls, setVideoUrls] = useState<Record<string, string>>({});
@@ -101,8 +107,16 @@ export default function CourseLearning({
       : lessons[0]?.id ?? "");
   const activeLesson =
     lessons.find((lesson) => lesson.id === activeLessonId) ?? lessons[0];
+  const lessonVideoUrl = activeLesson?.videoUrl;
+  const savedVideoUrl = lessonVideoUrl?.startsWith("media:")
+    ? resolvedMedia[lessonVideoUrl]
+    : lessonVideoUrl?.startsWith("http://") ||
+        lessonVideoUrl?.startsWith("https://")
+      ? lessonVideoUrl
+      : undefined;
   const activeVideoSource = activeLesson
-    ? activeVideoSources[activeLesson.id]
+    ? activeVideoSources[activeLesson.id] ??
+      (savedVideoUrl ? { type: "file" as const, src: savedVideoUrl } : undefined)
     : undefined;
   const completedCount = lessons.filter((lesson) =>
     completedLessonIds.includes(lesson.id),
@@ -215,7 +229,7 @@ export default function CourseLearning({
         <Link className={styles.backLink} href="/my-courses">
           ← Khóa học của tôi
         </Link>
-        <p className={styles.courseTitle}>{t(course.titleKey)}</p>
+        <p className={styles.courseTitle}>{courseTitle}</p>
         <div
           className={styles.progressTrack}
           role="progressbar"
@@ -238,10 +252,15 @@ export default function CourseLearning({
                   key={activeVideoSource.src}
                   className={styles.video}
                   src={activeVideoSource.src}
-                  poster={course.image}
+                  poster={
+                    course.image.startsWith("media:")
+                      ? resolvedMedia[course.image] ?? undefined
+                      : course.image
+                  }
                   controls
                   playsInline
                   preload="metadata"
+                  crossOrigin="use-credentials"
                   aria-label={`Video bài học: ${activeLesson.title}`}
                   onError={() =>
                     setVideoError(
