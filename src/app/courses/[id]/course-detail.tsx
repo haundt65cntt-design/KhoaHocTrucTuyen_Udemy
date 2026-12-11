@@ -8,6 +8,7 @@ import StarRoundedIcon from "@mui/icons-material/StarRounded";
 import { Dialog, DialogContent, DialogTitle, IconButton } from "@mui/material";
 import Link from "next/link";
 import AccountHeaderActions from "../../../components/account-header-actions";
+import HlsVideoPlayer from "../../../components/hls-video-player";
 import SiteFooter from "../../../components/site-footer";
 import { useLanguage } from "../../../i18n/language-provider";
 import {
@@ -24,6 +25,7 @@ import {
 import { useAdminStore } from "../../../lib/use-admin-store";
 import { useAuthSession } from "../../../lib/use-auth-session";
 import { useStudentStore } from "../../../lib/use-student-store";
+import { resolvePlaybackManifestUrl } from "../../../services/vod-api";
 import styles from "./course-detail.module.css";
 
 type CourseDetailProps = {
@@ -211,10 +213,12 @@ export default function CourseDetail({
                             const videoSource =
                               lesson.videoUrl?.startsWith("media:")
                                 ? resolvedMedia[lesson.videoUrl]
-                                : lesson.videoUrl?.startsWith("http://") ||
-                                    lesson.videoUrl?.startsWith("https://")
-                                  ? lesson.videoUrl
-                                  : undefined;
+                                : lesson.videoUrl?.startsWith("/")
+                                  ? resolvePlaybackManifestUrl(lesson.videoUrl)
+                                  : lesson.videoUrl?.startsWith("http://") ||
+                                      lesson.videoUrl?.startsWith("https://")
+                                    ? lesson.videoUrl
+                                    : undefined;
 
                             return (
                               <li
@@ -427,17 +431,13 @@ export default function CourseDetail({
               </IconButton>
             </DialogTitle>
             <DialogContent dividers>
-              <video
+              <HlsVideoPlayer
                 className={styles.previewDialogVideo}
                 key={previewLesson.videoSource}
                 src={previewLesson.videoSource}
-                controls
+                ariaLabel={previewLesson.title}
                 autoPlay
-                playsInline
-                crossOrigin="use-credentials"
-              >
-                Trình duyệt của bạn không hỗ trợ phát video.
-              </video>
+              />
             </DialogContent>
           </>
         )}

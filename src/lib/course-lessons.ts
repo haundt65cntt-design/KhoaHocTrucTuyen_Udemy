@@ -2,6 +2,8 @@ import { courseDetails, type CourseDetails } from "./course-catalog";
 
 export type CourseLesson = {
   id: string;
+  vodLessonId?: string | number;
+  videoStatus?: "UPLOADING" | "PROCESSING" | "READY" | "FAILED";
   sectionTitle: string;
   title: string;
   duration?: string;
@@ -21,6 +23,8 @@ export function getCourseLessons(
     if (section.lessonItems && section.lessonItems.length > 0) {
       return section.lessonItems.map((lesson, lessonIndex) => ({
         id: `${sectionIndex}-${lessonIndex}`,
+        vodLessonId: lesson.vodLessonId,
+        videoStatus: lesson.videoStatus,
         sectionTitle: section.title,
         title: lesson.title,
         duration: lesson.duration,

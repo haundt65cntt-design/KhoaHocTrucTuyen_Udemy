@@ -24,6 +24,8 @@ export type Course = {
 
 export type CurriculumLesson = {
   id?: string;
+  vodLessonId?: string | number;
+  videoStatus?: "UPLOADING" | "PROCESSING" | "READY" | "FAILED";
   title: string;
   duration?: string;
   type?: "video" | "article";

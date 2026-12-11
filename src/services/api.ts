@@ -1,7 +1,13 @@
-const API_URL = (
+export const API_URL = (
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001"
 ).replace(/\/+$/, "");
 const ACCESS_TOKEN_KEY = "access_token";
+
+export function getAccessToken(): string | null {
+  return typeof window !== "undefined"
+    ? window.localStorage.getItem(ACCESS_TOKEN_KEY)
+    : null;
+}
 
 export class ApiRequestError extends Error {
   constructor(
@@ -34,10 +40,7 @@ export async function apiRequest<T>(
   endpoint: string,
   options: RequestInit = {},
 ): Promise<T> {
-  const token =
-    typeof window !== "undefined"
-      ? window.localStorage.getItem(ACCESS_TOKEN_KEY)
-      : null;
+  const token = getAccessToken();
   const headers = new Headers(options.headers);
   const isFormData =
     typeof FormData !== "undefined" && options.body instanceof FormData;
