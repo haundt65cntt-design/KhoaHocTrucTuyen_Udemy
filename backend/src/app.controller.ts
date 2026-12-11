@@ -1,8 +1,13 @@
 import { Controller, Get } from '@nestjs/common';
 
-@Controller('health')
+@Controller()
 export class AppController {
   @Get()
+  getHello() {
+    return 'Hello World!';
+  }
+
+  @Get('health')
   getHealth() {
     return { status: 'ok' };
   }

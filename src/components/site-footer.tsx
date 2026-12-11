@@ -119,7 +119,7 @@ const FOOTER_SECTIONS = [
     title: "Khám phá Udemy",
     links: [
       { label: "Tải ứng dụng", href: "/courses" },
-      { label: "Dạy học trên Udemy", href: "/instructor/courses" },
+      { label: "Dạy học trên Udemy", href: "/instructor/register" },
       { label: "Gói cước và giá cả", href: "/courses" },
       { label: "Liên kết tiếp thị liên kết", href: "/courses" },
       { label: "Trợ giúp và Hỗ trợ", href: "/courses" },

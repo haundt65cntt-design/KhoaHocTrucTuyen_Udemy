@@ -2,7 +2,11 @@ import type { MessageKey } from "../i18n/messages";
 
 export type Course = {
   id: number;
+  ownerId?: number;
   titleKey: MessageKey;
+  customTitle?: string;
+  customCategory?: string;
+  hasCustomThumbnail?: boolean;
   instructor: string;
   category: string;
   rating: string;
@@ -18,11 +22,29 @@ export type Course = {
   mark: string;
 };
 
+export type CurriculumLesson = {
+  id?: string;
+  title: string;
+  duration?: string;
+  type?: "video" | "article";
+  isPreview?: boolean;
+  videoUrl?: string;
+};
+
+export type CurriculumSection = {
+  title: string;
+  lessons: string[];
+  lessonItems?: CurriculumLesson[];
+};
+
 export type CourseDetails = {
   description: string;
   outcomes: string[];
   requirements: string[];
-  curriculum: { title: string; lessons: string[] }[];
+  curriculum: CurriculumSection[];
+  hasCertificate?: boolean;
+  downloadableResources?: number;
+  practiceTests?: number;
 };
 
 export const categories: { value: string; label: MessageKey }[] = [

@@ -222,7 +222,7 @@ export default function SiteHeader({
           ) : (
             <>
               <Link href="/#teach">{t("udemyBusiness")}</Link>
-              <Link href="/instructor/courses">Giảng viên</Link>
+              <Link href="/instructor/register">Giảng viên</Link>
             </>
           )}
         </nav>

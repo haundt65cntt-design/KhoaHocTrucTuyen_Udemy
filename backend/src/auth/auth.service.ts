@@ -3,6 +3,7 @@ import {
   ConflictException,
   HttpException,
   HttpStatus,
+  InternalServerErrorException,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -12,10 +13,12 @@ import { compare, hash } from 'bcryptjs';
 import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { LoginDto } from './dto/login.dto.js';
 import { RegisterDto } from './dto/register.dto.js';
+import { HandoffRegisterDto } from './dto/handoff-register.dto.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { RegistrationEmailService } from './registration-email.service.js';
 
 const STUDENT_ROLE = 'HocVien';
+const INSTRUCTOR_ROLE = 'GiangVien';
 const PASSWORD_HASH_ROUNDS = 12;
 const CODE_TTL_MS = 10 * 60 * 1000;
 const CODE_RESEND_DELAY_MS = 60 * 1000;
@@ -23,10 +26,14 @@ const CODE_SEND_WINDOW_MS = 60 * 60 * 1000;
 const MAX_CODES_PER_WINDOW = 5;
 const MAX_CODE_ATTEMPTS = 5;
 
-interface PendingRegistration {
+interface AccountRegistration {
   name: string;
   email: string;
   passwordHash: string;
+  role: typeof STUDENT_ROLE | typeof INSTRUCTOR_ROLE;
+}
+
+interface PendingRegistration extends AccountRegistration {
   codeHash: Buffer;
   expiresAt: number;
   attempts: number;
@@ -71,11 +78,44 @@ export class AuthService {
       throw new UnauthorizedException('INVALID_SESSION');
     }
 
+    const roleName = await this.getRoleName(user.maVaiTro);
     return {
       id: user.maNguoiDung,
       name: user.hoTen,
       email: user.email,
       roleId: user.maVaiTro,
+      role: roleName,
+    };
+  }
+
+  async register(input: HandoffRegisterDto) {
+    if (Buffer.byteLength(input.matKhau, 'utf8') > 72) {
+      throw new BadRequestException('PASSWORD_TOO_LONG');
+    }
+
+    const email = input.email.trim().toLowerCase();
+    const existingUser = await this.prisma.orm.public.NguoiDung
+      .where({ email })
+      .first();
+    if (existingUser) {
+      throw new ConflictException('EMAIL_ALREADY_REGISTERED');
+    }
+
+    const account = await this.createAccount({
+      name: input.hoTen.trim(),
+      email,
+      passwordHash: await hash(input.matKhau, PASSWORD_HASH_ROUNDS),
+      role: input.vaiTro ?? STUDENT_ROLE,
+    });
+
+    return {
+      message: 'Đăng ký tài khoản thành công',
+      user: {
+        maNguoiDung: account.user.id,
+        hoTen: account.user.name,
+        email: account.user.email,
+        maVaiTro: account.user.roleId,
+      },
     };
   }
 
@@ -121,6 +161,7 @@ export class AuthService {
       name: input.name.trim(),
       email,
       passwordHash,
+      role: input.role ?? STUDENT_ROLE,
       codeHash: this.hashCode(email, code),
       expiresAt: now + CODE_TTL_MS,
       attempts: 0,
@@ -170,8 +211,8 @@ export class AuthService {
     return this.createAccount(pending);
   }
 
-  private async createAccount(input: PendingRegistration) {
-    const { email, name, passwordHash } = input;
+  private async createAccount(input: AccountRegistration) {
+    const { email, name, passwordHash, role: roleName } = input;
     const existingUser = await this.prisma.orm.public.NguoiDung
       .where({ email })
       .first();
@@ -181,14 +222,17 @@ export class AuthService {
     }
 
     const role = await this.prisma.orm.public.VaiTro
-      .where({ tenVaiTro: STUDENT_ROLE })
+      .where({ tenVaiTro: roleName })
       .select('maVaiTro')
       .upsert({
         create: {
-          tenVaiTro: STUDENT_ROLE,
-          moTa: 'Vai trò mặc định cho học viên',
+          tenVaiTro: roleName,
+          moTa:
+            roleName === INSTRUCTOR_ROLE
+              ? 'Vai trò giảng viên'
+              : 'Vai trò mặc định cho học viên',
         },
-        update: { tenVaiTro: STUDENT_ROLE },
+        update: { tenVaiTro: roleName },
       });
 
     let user;
@@ -221,6 +265,7 @@ export class AuthService {
         name: user.hoTen,
         email: user.email,
         roleId: user.maVaiTro,
+        role: roleName,
       },
     };
   }
@@ -239,6 +284,7 @@ export class AuthService {
       throw new UnauthorizedException('INVALID_CREDENTIALS');
     }
 
+    const roleName = await this.getRoleName(user.maVaiTro);
     const accessToken = await this.jwt.signAsync({
       sub: user.maNguoiDung,
       email: user.email,
@@ -251,8 +297,22 @@ export class AuthService {
         name: user.hoTen,
         email: user.email,
         roleId: user.maVaiTro,
+        role: roleName,
       },
     };
+  }
+
+  private async getRoleName(roleId: number): Promise<string> {
+    const role = await this.prisma.orm.public.VaiTro
+      .where({ maVaiTro: roleId })
+      .select('tenVaiTro')
+      .first();
+
+    if (!role) {
+      throw new InternalServerErrorException('USER_ROLE_NOT_FOUND');
+    }
+
+    return role.tenVaiTro;
   }
 
   private hashCode(email: string, code: string): Buffer {

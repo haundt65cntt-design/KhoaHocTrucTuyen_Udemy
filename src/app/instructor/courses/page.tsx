@@ -27,9 +27,15 @@ import {
   Visibility as VisibilityIcon,
 } from "@mui/icons-material";
 import Link from "next/link";
+import { useAuthSession } from "../../../lib/use-auth-session";
+import {
+  INSTRUCTOR_COURSES_EVENT,
+  type StoredInstructorCourse,
+} from "../../../lib/use-catalog-courses";
 
 interface Course {
   id: string;
+  ownerId?: number;
   title: string;
   category: string;
   price: number;
@@ -37,65 +43,77 @@ interface Course {
   studentsCount: number;
 }
 
-const initialCourses: Course[] = [
-  {
-    id: "1",
-    title: "Lập trình Web từ A đến Z với HTML, CSS & JavaScript",
-    category: "Lập trình",
-    price: 299000,
-    status: "published",
-    studentsCount: 120,
-  },
-  {
-    id: "2",
-    title: "UI/UX Design thực chiến: Từ ý tưởng đến sản phẩm",
-    category: "Thiết kế",
-    price: 349000,
-    status: "published",
-    studentsCount: 85,
-  },
-  {
-    id: "3",
-    title: "Next.js 15 App Router Toàn tập cho người mới",
-    category: "Lập trình",
-    price: 499000,
-    status: "draft",
-    studentsCount: 0,
-  },
-];
-
 export default function InstructorCoursesPage() {
-  const [courses, setCourses] = useState<Course[]>(initialCourses);
+  const [courses, setCourses] = useState<Course[]>([]);
+  const [loadedOwnerId, setLoadedOwnerId] = useState<number | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
+  const auth = useAuthSession();
+  const ownerId = auth.user?.id;
 
   useEffect(() => {
-    const task = window.setTimeout(() => {
+    if (ownerId === undefined) {
+      return;
+    }
+
+    const loadOwnedCourses = () => {
       try {
         const raw = localStorage.getItem("instructor_created_courses");
-        if (!raw) return;
-        const savedCourses = JSON.parse(raw);
-        if (!Array.isArray(savedCourses) || savedCourses.length === 0) return;
+        const savedCourses: unknown = raw ? JSON.parse(raw) : [];
+        if (!Array.isArray(savedCourses)) {
+          setCourses([]);
+          setLoadedOwnerId(ownerId);
+          return;
+        }
 
-        setCourses((prev) => {
-          const existingIds = new Set(prev.map((item) => String(item.id)));
-          const uniqueNew = savedCourses.filter(
-            (item) => item && !existingIds.has(String(item.id))
-          );
-          return [...uniqueNew, ...prev];
-        });
+        const ownedCourses = savedCourses
+          .filter(
+            (item): item is StoredInstructorCourse =>
+              Boolean(item) &&
+              typeof item === "object" &&
+              "id" in item &&
+              "ownerId" in item &&
+              item.ownerId === ownerId,
+          )
+          .map((item): Course => {
+            const status: Course["status"] =
+              item.status === "draft" || item.status === "pending"
+                ? item.status
+                : "published";
+            return {
+              id: String(item.id),
+              ownerId: item.ownerId,
+              title: item.title ?? "Khóa học chưa có tiêu đề",
+              category: item.category ?? "Lập trình",
+              price: Number(item.price) || 0,
+              status,
+              studentsCount: Number(item.studentsCount) || 0,
+            };
+          });
+        setCourses(ownedCourses);
+        setLoadedOwnerId(ownerId);
       } catch (err) {
         console.error("Không đọc được khóa học từ localStorage:", err);
+        setCourses([]);
+        setLoadedOwnerId(ownerId);
       }
-    }, 0);
+    };
 
-    return () => window.clearTimeout(task);
-  }, []);
+    loadOwnedCourses();
+    window.addEventListener(INSTRUCTOR_COURSES_EVENT, loadOwnedCourses);
+    return () =>
+      window.removeEventListener(INSTRUCTOR_COURSES_EVENT, loadOwnedCourses);
+  }, [ownerId]);
 
-  const filteredCourses = courses.filter((course) =>
+  const visibleCourses = loadedOwnerId === ownerId ? courses : [];
+  const filteredCourses = visibleCourses.filter((course) =>
     course.title.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
   const handleDelete = (id: string) => {
+    if (ownerId === undefined || loadedOwnerId !== ownerId) {
+      return;
+    }
+
     if (confirm("Bạn có chắc chắn muốn xóa khóa học này không?")) {
       setCourses((prev) => prev.filter((c) => c.id !== id));
       try {
@@ -106,9 +124,20 @@ export default function InstructorCoursesPage() {
             localStorage.setItem(
               "instructor_created_courses",
               JSON.stringify(
-                savedCourses.filter((c) => String(c.id) !== String(id))
+                savedCourses.filter(
+                  (course) =>
+                    !(
+                      course &&
+                      typeof course === "object" &&
+                      "ownerId" in course &&
+                      course.ownerId === ownerId &&
+                      "id" in course &&
+                      String(course.id) === String(id)
+                    )
+                )
               )
             );
+            window.dispatchEvent(new Event(INSTRUCTOR_COURSES_EVENT));
           }
         }
       } catch (err) {

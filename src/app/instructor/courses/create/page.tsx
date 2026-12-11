@@ -29,6 +29,8 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { saveMedia } from "../../../../lib/media-store";
+import { useAuthSession } from "../../../../lib/use-auth-session";
+import { INSTRUCTOR_COURSES_EVENT } from "../../../../lib/use-catalog-courses";
 
 const categories = [
   "Phát triển/Lập trình",
@@ -66,6 +68,7 @@ interface SectionItem {
 
 export default function CreateCoursePage() {
   const router = useRouter();
+  const auth = useAuthSession();
 
   const [formData, setFormData] = useState({
     title: "",
@@ -236,7 +239,42 @@ export default function CreateCoursePage() {
     const objectUrl = URL.createObjectURL(file);
     const tempVideo = document.createElement("video");
     tempVideo.preload = "metadata";
-    tempVideo.src = objectUrl;
+
+    setSections((prev) =>
+      prev.map((section) =>
+        section.id === sectionId
+          ? {
+              ...section,
+              lectures: section.lectures.map((lecture) =>
+                lecture.id === lectureId
+                  ? {
+                      ...lecture,
+                      videoFileName: file.name,
+                      videoFile: file,
+                      videoUrl: "",
+                      videoPreviewUrl: undefined,
+                      duration: "00:00",
+                      title: lecture.title.trim()
+                        ? lecture.title
+                        : file.name.replace(/\.[^/.]+$/, ""),
+                    }
+                  : lecture
+              ),
+            }
+          : section
+      )
+    );
+
+    let objectUrlReleased = false;
+    const releaseObjectUrl = () => {
+      if (objectUrlReleased) return;
+      objectUrlReleased = true;
+      tempVideo.onloadedmetadata = null;
+      tempVideo.onerror = null;
+      URL.revokeObjectURL(objectUrl);
+      tempVideo.removeAttribute("src");
+      tempVideo.load();
+    };
 
     tempVideo.onloadedmetadata = () => {
       const totalSeconds = Math.floor(tempVideo.duration || 0);
@@ -251,17 +289,10 @@ export default function CreateCoursePage() {
             ? {
                 ...s,
                 lectures: s.lectures.map((l) =>
-                  l.id === lectureId
+                  l.id === lectureId && l.videoFile === file
                     ? {
                         ...l,
-                        videoFileName: file.name,
-                        videoPreviewUrl: objectUrl,
-                        videoUrl: objectUrl,
-                        videoFile: file,
                         duration: formattedDuration,
-                        title: l.title.trim()
-                          ? l.title
-                          : file.name.replace(/\.[^/.]+$/, ""),
                       }
                     : l
                 ),
@@ -269,12 +300,19 @@ export default function CreateCoursePage() {
             : s
         )
       );
+      releaseObjectUrl();
     };
+    tempVideo.onerror = releaseObjectUrl;
+    tempVideo.src = objectUrl;
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaveError("");
+    if (!auth.user || auth.user.role !== "GiangVien") {
+      setSaveError("Vui lòng đăng nhập bằng tài khoản giảng viên để tạo khóa học.");
+      return;
+    }
     setIsSaving(true);
 
     try {
@@ -305,6 +343,9 @@ export default function CreateCoursePage() {
 
       const newCourse = {
         id: courseId,
+        ownerId: auth.user.id,
+        ownerEmail: auth.user.email,
+        instructor: auth.user.name,
         title: formData.title.trim(),
         subtitle: formData.subtitle.trim(),
         category: formData.category,
@@ -334,6 +375,7 @@ export default function CreateCoursePage() {
         "instructor_created_courses",
         JSON.stringify(updatedList)
       );
+      window.dispatchEvent(new Event(INSTRUCTOR_COURSES_EVENT));
     } catch (err) {
       console.error("Không lưu được khóa học vào localStorage:", err);
       setSaveError(

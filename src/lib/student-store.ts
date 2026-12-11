@@ -1,3 +1,5 @@
+import { ACCOUNT_CHANGE_EVENT, getCachedAuthUserId } from "./auth-api";
+
 export type StudentOrderStatus = "pending" | "approved" | "rejected";
 export type StudentPaymentMethod = "MOMO" | "ZALOPAY" | "BANK";
 
@@ -54,11 +56,16 @@ export type StudentStoreSnapshot = {
 
 const serverSnapshot: StudentStoreSnapshot = { store: null, error: null };
 let cachedRaw: string | null | undefined;
+let cachedStorageKey: string | undefined;
 let cachedReadError: string | null = null;
 let cachedSnapshot = serverSnapshot;
 
-const STORAGE_KEY = "udemy-student-demo-v1";
+const STORAGE_KEY_PREFIX = "udemy-student-demo-v2";
 const STORE_CHANGE_EVENT = "udemy-student-demo-change";
+
+function getStorageKey() {
+  return `${STORAGE_KEY_PREFIX}:${getCachedAuthUserId() ?? "anonymous"}`;
+}
 
 function emptyStore(): StudentStore {
   return {
@@ -166,7 +173,7 @@ function isStudentStore(value: unknown): value is StudentStore {
 }
 
 export function readStudentStore(): StudentStore {
-  const raw = window.localStorage.getItem(STORAGE_KEY);
+  const raw = window.localStorage.getItem(getStorageKey());
   if (raw === null) {
     return emptyStore();
   }
@@ -190,28 +197,36 @@ function parseStudentStore(raw: string): StudentStore {
 }
 
 export function getStudentStoreSnapshot(): StudentStoreSnapshot {
+  const storageKey = getStorageKey();
   let raw: string | null;
   try {
-    raw = window.localStorage.getItem(STORAGE_KEY);
+    raw = window.localStorage.getItem(storageKey);
   } catch (error) {
     const message =
       error instanceof Error
         ? error.message
         : "Không thể đọc dữ liệu học tập trong trình duyệt.";
-    if (cachedReadError === message) {
+    const errorKey = `${storageKey}:${message}`;
+    if (cachedReadError === errorKey) {
       return cachedSnapshot;
     }
     cachedRaw = undefined;
-    cachedReadError = message;
+    cachedStorageKey = storageKey;
+    cachedReadError = errorKey;
     cachedSnapshot = { store: null, error: message };
     return cachedSnapshot;
   }
 
-  if (cachedReadError === null && raw === cachedRaw) {
+  if (
+    cachedReadError === null &&
+    storageKey === cachedStorageKey &&
+    raw === cachedRaw
+  ) {
     return cachedSnapshot;
   }
 
   cachedReadError = null;
+  cachedStorageKey = storageKey;
   cachedRaw = raw;
   try {
     cachedSnapshot = {
@@ -234,14 +249,16 @@ export function getStudentStoreSnapshot(): StudentStoreSnapshot {
 export function subscribeToStudentStore(onStoreChange: () => void) {
   window.addEventListener("storage", onStoreChange);
   window.addEventListener(STORE_CHANGE_EVENT, onStoreChange);
+  window.addEventListener(ACCOUNT_CHANGE_EVENT, onStoreChange);
   return () => {
     window.removeEventListener("storage", onStoreChange);
     window.removeEventListener(STORE_CHANGE_EVENT, onStoreChange);
+    window.removeEventListener(ACCOUNT_CHANGE_EVENT, onStoreChange);
   };
 }
 
 export function saveStudentStore(store: StudentStore): void {
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+  window.localStorage.setItem(getStorageKey(), JSON.stringify(store));
   window.dispatchEvent(new Event(STORE_CHANGE_EVENT));
 }
 

@@ -10,13 +10,13 @@ import {
   incrementCouponUsage,
   type AdminCouponRecord,
 } from "../../lib/admin-store";
-import { courses } from "../../lib/course-catalog";
 import {
   placeDemoOrder,
   type StudentPaymentMethod,
 } from "../../lib/student-store";
 import { useAdminStore } from "../../lib/use-admin-store";
 import { useAuthSession } from "../../lib/use-auth-session";
+import { useCatalogCourses } from "../../lib/use-catalog-courses";
 import { useStudentStore } from "../../lib/use-student-store";
 import styles from "./checkout.module.css";
 
@@ -96,6 +96,7 @@ export default function CheckoutContent() {
   const searchParams = useSearchParams();
   const { t } = useLanguage();
   const auth = useAuthSession();
+  const courses = useCatalogCourses();
   const { store: adminStore } = useAdminStore();
   const { store, error: loadError } = useStudentStore();
 
@@ -135,7 +136,7 @@ export default function CheckoutContent() {
         .filter(
           (course): course is (typeof courses)[number] => course !== undefined,
         ),
-    [targetCourseIds],
+    [courses, targetCourseIds],
   );
 
   const originalSubtotal = checkoutCourses.reduce(
@@ -642,7 +643,7 @@ export default function CheckoutContent() {
                     unoptimized
                   />
                   <div className={styles.courseMeta}>
-                    <strong>{t(course.titleKey)}</strong>
+                    <strong>{course.customTitle ?? t(course.titleKey)}</strong>
                     <span>Giảng viên: {course.instructor}</span>
                   </div>
                 </div>

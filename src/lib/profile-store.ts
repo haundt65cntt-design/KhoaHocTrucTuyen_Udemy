@@ -1,3 +1,5 @@
+import { ACCOUNT_CHANGE_EVENT, getCachedAuthUserId } from "./auth-api";
+
 export type StudentProfile = {
   displayName: string;
   email: string;
@@ -11,7 +13,7 @@ export type ProfileSnapshot = {
   ready: boolean;
 };
 
-const STORAGE_KEY = "udemy-student-profile-v1";
+const STORAGE_KEY_PREFIX = "udemy-student-profile-v2";
 const CHANGE_EVENT = "udemy-student-profile-change";
 const SERVER_SNAPSHOT: ProfileSnapshot = {
   profile: null,
@@ -19,8 +21,13 @@ const SERVER_SNAPSHOT: ProfileSnapshot = {
   ready: false,
 };
 let cachedRaw: string | null | undefined;
+let cachedStorageKey: string | undefined;
 let cachedReadError: string | null = null;
 let cachedSnapshot = SERVER_SNAPSHOT;
+
+function getStorageKey() {
+  return `${STORAGE_KEY_PREFIX}:${getCachedAuthUserId() ?? "anonymous"}`;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -65,9 +72,10 @@ function parseProfile(raw: string): StudentProfile {
 }
 
 export function getProfileSnapshot(): ProfileSnapshot {
+  const storageKey = getStorageKey();
   let raw: string | null;
   try {
-    raw = window.localStorage.getItem(STORAGE_KEY);
+    raw = window.localStorage.getItem(storageKey);
   } catch (error) {
     const message =
       error instanceof Error
@@ -82,11 +90,16 @@ export function getProfileSnapshot(): ProfileSnapshot {
     return cachedSnapshot;
   }
 
-  if (cachedReadError === null && raw === cachedRaw) {
+  if (
+    cachedReadError === null &&
+    storageKey === cachedStorageKey &&
+    raw === cachedRaw
+  ) {
     return cachedSnapshot;
   }
 
   cachedReadError = null;
+  cachedStorageKey = storageKey;
   cachedRaw = raw;
   if (raw === null) {
     cachedSnapshot = { profile: null, error: null, ready: true };
@@ -116,9 +129,11 @@ export function getProfileSnapshot(): ProfileSnapshot {
 export function subscribeToProfile(onProfileChange: () => void) {
   window.addEventListener("storage", onProfileChange);
   window.addEventListener(CHANGE_EVENT, onProfileChange);
+  window.addEventListener(ACCOUNT_CHANGE_EVENT, onProfileChange);
   return () => {
     window.removeEventListener("storage", onProfileChange);
     window.removeEventListener(CHANGE_EVENT, onProfileChange);
+    window.removeEventListener(ACCOUNT_CHANGE_EVENT, onProfileChange);
   };
 }
 
@@ -149,6 +164,9 @@ export function saveStudentProfile(profile: StudentProfile): void {
     throw new Error("Ảnh đại diện không hợp lệ hoặc có dung lượng quá lớn.");
   }
 
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(normalizedProfile));
+  window.localStorage.setItem(
+    getStorageKey(),
+    JSON.stringify(normalizedProfile)
+  );
   window.dispatchEvent(new Event(CHANGE_EVENT));
 }

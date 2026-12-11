@@ -8,6 +8,7 @@ import { JwtService } from '@nestjs/jwt';
 import { hash } from 'bcryptjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PrismaService } from '../database/prisma.service.js';
+import { HandoffRegisterDto } from './dto/handoff-register.dto.js';
 import { AuthService } from './auth.service.js';
 import { RegistrationEmailService } from './registration-email.service.js';
 
@@ -15,6 +16,8 @@ describe('AuthService', () => {
   let service: AuthService;
   let findUser: ReturnType<typeof vi.fn>;
   let createUser: ReturnType<typeof vi.fn>;
+  let findRole: ReturnType<typeof vi.fn>;
+  let findRoleById: ReturnType<typeof vi.fn>;
   let upsertRole: ReturnType<typeof vi.fn>;
   let sendRegistrationCode: ReturnType<typeof vi.fn>;
   let mailedCode: string;
@@ -23,6 +26,13 @@ describe('AuthService', () => {
   beforeEach(() => {
     findUser = vi.fn();
     createUser = vi.fn();
+    findRoleById = vi.fn().mockResolvedValue({ tenVaiTro: 'HocVien' });
+    findRole = vi.fn(() => ({
+      select: vi.fn(() => ({
+        upsert: upsertRole,
+        first: findRoleById,
+      })),
+    }));
     upsertRole = vi.fn().mockResolvedValue({ maVaiTro: 1 });
     mailedCode = '';
     sendRegistrationCode = vi.fn(async (_email: string, code: string) => {
@@ -38,9 +48,7 @@ describe('AuthService', () => {
             select: vi.fn(() => ({ create: createUser })),
           },
           VaiTro: {
-            where: vi.fn(() => ({
-              select: vi.fn(() => ({ upsert: upsertRole })),
-            })),
+            where: findRole,
           },
         },
       },
@@ -87,6 +95,7 @@ describe('AuthService', () => {
     );
 
     expect(upsertRole).toHaveBeenCalled();
+    expect(findRole).toHaveBeenCalledWith({ tenVaiTro: 'HocVien' });
     expect(createUser).toHaveBeenCalledWith(
       expect.objectContaining({
         maVaiTro: 1,
@@ -102,8 +111,122 @@ describe('AuthService', () => {
         name: 'Minh Anh',
         email: 'minh@example.com',
         roleId: 1,
+        role: 'HocVien',
       },
     });
+  });
+
+  it('creates instructor accounts with the instructor role', async () => {
+    findUser.mockResolvedValue(null);
+    createUser.mockImplementation(async (input: Record<string, unknown>) => ({
+      maNguoiDung: 13,
+      maVaiTro: input.maVaiTro,
+      hoTen: input.hoTen,
+      email: input.email,
+      trangThai: 'HoatDong',
+    }));
+
+    await service.requestRegistrationCode({
+      name: 'Giang Vien',
+      email: 'instructor@example.com',
+      password: 'strong-password',
+      role: 'GiangVien',
+    });
+
+    await service.verifyRegistrationCode(
+      'instructor@example.com',
+      mailedCode,
+    );
+
+    expect(findRole).toHaveBeenCalledWith({ tenVaiTro: 'GiangVien' });
+    expect(createUser).toHaveBeenCalledWith(
+      expect.objectContaining({ maVaiTro: 1 }),
+    );
+  });
+
+  it('registers a handoff student account with the default role', async () => {
+    findUser.mockResolvedValue(null);
+    createUser.mockImplementation(async (input: Record<string, unknown>) => ({
+      maNguoiDung: 21,
+      maVaiTro: input.maVaiTro,
+      hoTen: input.hoTen,
+      email: input.email,
+      trangThai: 'HoatDong',
+    }));
+
+    const input = Object.assign(new HandoffRegisterDto(), {
+      hoTen: '  Minh Anh ',
+      email: '  MINH@example.com ',
+      matKhau: 'strong-password',
+    });
+    const result = await service.register(input);
+
+    expect(findRole).toHaveBeenCalledWith({ tenVaiTro: 'HocVien' });
+    expect(result).toEqual({
+      message: 'Đăng ký tài khoản thành công',
+      user: {
+        maNguoiDung: 21,
+        hoTen: 'Minh Anh',
+        email: 'minh@example.com',
+        maVaiTro: 1,
+      },
+    });
+    expect(sendRegistrationCode).not.toHaveBeenCalled();
+  });
+
+  it('registers a handoff instructor account when vaiTro is GiangVien', async () => {
+    findUser.mockResolvedValue(null);
+    upsertRole.mockResolvedValue({ maVaiTro: 2 });
+    createUser.mockImplementation(async (input: Record<string, unknown>) => ({
+      maNguoiDung: 22,
+      maVaiTro: input.maVaiTro,
+      hoTen: input.hoTen,
+      email: input.email,
+      trangThai: 'HoatDong',
+    }));
+
+    const input = Object.assign(new HandoffRegisterDto(), {
+      hoTen: 'Giang Vien',
+      email: 'instructor@example.com',
+      matKhau: 'strong-password',
+      vaiTro: 'GiangVien',
+    });
+    const result = await service.register(input);
+
+    expect(findRole).toHaveBeenCalledWith({ tenVaiTro: 'GiangVien' });
+    expect(createUser).toHaveBeenCalledWith(
+      expect.objectContaining({ maVaiTro: 2 }),
+    );
+    expect(result.user).toMatchObject({
+      maNguoiDung: 22,
+      hoTen: 'Giang Vien',
+      maVaiTro: 2,
+    });
+  });
+
+  it('rejects Admin and maVaiTro from public registration input', async () => {
+    const { validate } = await import('class-validator');
+    const input = Object.assign(new HandoffRegisterDto(), {
+      hoTen: 'Minh Anh',
+      email: 'minh@example.com',
+      matKhau: 'strong-password',
+      maVaiTro: 3,
+      vaiTro: 'Admin',
+    });
+
+    const errors = await validate(input, {
+      whitelist: true,
+      forbidNonWhitelisted: true,
+    });
+
+    expect(errors.map((error) => error.property).sort()).toEqual([
+      'maVaiTro',
+      'vaiTro',
+    ]);
+    expect(errors.find((error) => error.property === 'maVaiTro')?.constraints)
+      .toHaveProperty('whitelistValidation');
+    expect(errors.find((error) => error.property === 'vaiTro')?.constraints)
+      .toHaveProperty('isIn');
   });
 
   it('rejects an incorrect verification code without creating an account', async () => {
@@ -179,6 +302,7 @@ describe('AuthService', () => {
         name: 'Minh Anh',
         email: 'minh@example.com',
         roleId: 1,
+        role: 'HocVien',
       },
     });
   });

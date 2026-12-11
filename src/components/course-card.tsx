@@ -20,13 +20,25 @@ export default function CourseCard({
   onToggleFavorite,
 }: CourseCardProps) {
   const { t } = useLanguage();
+  const title = course.customTitle ?? t(course.titleKey);
+  const categoryLabel =
+    course.customCategory ??
+    (categoryMessages[course.category]
+      ? t(categoryMessages[course.category])
+      : course.category);
+  const badgeLabel =
+    course.badge === "Bán chạy nhất"
+      ? t("bestseller")
+      : course.badge === "Được yêu thích"
+        ? t("popular")
+        : course.badge;
 
   return (
     <article className="course-card">
       <Link
         className="course-card-link"
         href={`/courses/${course.id}`}
-        aria-label={`${t(course.titleKey)} - ${t(categoryMessages[course.category])}`}
+        aria-label={`${title} - ${categoryLabel}`}
       >
         <div
           className={`course-cover ${course.theme}`}
@@ -34,19 +46,17 @@ export default function CourseCard({
             backgroundImage: `linear-gradient(135deg, rgba(20, 17, 44, .12), rgba(20, 17, 44, .25)), url("${course.image}")`,
           }}
         >
-          <span className="cover-mark">{course.mark}</span>
+          {!course.hasCustomThumbnail && (
+            <span className="cover-mark">{course.mark}</span>
+          )}
           <span className="cover-label">
             UDemy<span>.</span> LEARNING
           </span>
-          {course.badge && (
-            <span className="course-badge">
-              {t(course.badge === "Bán chạy nhất" ? "bestseller" : "popular")}
-            </span>
-          )}
+          {badgeLabel && <span className="course-badge">{badgeLabel}</span>}
         </div>
         <div className="course-details">
-          <p className="course-category">{t(categoryMessages[course.category])}</p>
-          <h3>{t(course.titleKey)}</h3>
+          <p className="course-category">{categoryLabel}</p>
+          <h3>{title}</h3>
           <p className="course-instructor">{course.instructor}</p>
           <div className="course-rating">
             <strong>{course.rating}</strong>
@@ -67,7 +77,7 @@ export default function CourseCard({
           </p>
           <div className="course-pricing">
             <strong>{course.price}</strong>
-            <del>{course.oldPrice}</del>
+            {course.oldPrice && <del>{course.oldPrice}</del>}
           </div>
         </div>
       </Link>
