@@ -181,6 +181,30 @@ export function readStudentStore(): StudentStore {
   return parseStudentStore(raw);
 }
 
+export function readAllStudentStores(): StudentStore[] {
+  if (typeof window === "undefined") {
+    return [];
+  }
+
+  const stores: StudentStore[] = [];
+  for (let i = 0; i < window.localStorage.length; i += 1) {
+    const key = window.localStorage.key(i);
+    if (!key || !key.startsWith(`${STORAGE_KEY_PREFIX}:`)) {
+      continue;
+    }
+    const raw = window.localStorage.getItem(key);
+    if (!raw) {
+      continue;
+    }
+    try {
+      stores.push(parseStudentStore(raw));
+    } catch {
+      // Ignore malformed store entries from unrelated sessions
+    }
+  }
+  return stores;
+}
+
 function parseStudentStore(raw: string): StudentStore {
   let parsed: unknown;
   try {

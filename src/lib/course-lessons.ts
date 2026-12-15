@@ -4,6 +4,7 @@ export type CourseLesson = {
   id: string;
   vodLessonId?: string | number;
   videoStatus?: "UPLOADING" | "PROCESSING" | "READY" | "FAILED";
+  isPreview?: boolean;
   sectionTitle: string;
   title: string;
   duration?: string;
@@ -25,6 +26,7 @@ export function getCourseLessons(
         id: `${sectionIndex}-${lessonIndex}`,
         vodLessonId: lesson.vodLessonId,
         videoStatus: lesson.videoStatus,
+        isPreview: lesson.isPreview,
         sectionTitle: section.title,
         title: lesson.title,
         duration: lesson.duration,

@@ -3,6 +3,7 @@
 import { type FormEvent, useState } from "react";
 import CheckCircleOutlineRoundedIcon from "@mui/icons-material/CheckCircleOutlineRounded";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
+import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import PlayCircleFilledWhiteOutlinedIcon from "@mui/icons-material/PlayCircleFilledWhiteOutlined";
 import StarRoundedIcon from "@mui/icons-material/StarRounded";
 import { Dialog, DialogContent, DialogTitle, IconButton } from "@mui/material";
@@ -210,15 +211,19 @@ export default function CourseDetail({
                     <ul>
                       {section.lessonItems?.length
                         ? section.lessonItems.map((lesson, lessonIndex) => {
-                            const videoSource =
-                              lesson.videoUrl?.startsWith("media:")
+                            const canWatchVideo = Boolean(
+                              lesson.isPreview || isPurchased,
+                            );
+                            const videoSource = canWatchVideo
+                              ? lesson.videoUrl?.startsWith("media:")
                                 ? resolvedMedia[lesson.videoUrl]
                                 : lesson.videoUrl?.startsWith("/")
                                   ? resolvePlaybackManifestUrl(lesson.videoUrl)
                                   : lesson.videoUrl?.startsWith("http://") ||
                                       lesson.videoUrl?.startsWith("https://")
                                     ? lesson.videoUrl
-                                    : undefined;
+                                    : undefined
+                              : undefined;
 
                             return (
                               <li
@@ -230,28 +235,38 @@ export default function CourseDetail({
                                 </span>
                                 <div className={styles.lessonActions}>
                                   {lesson.type === "video" &&
-                                    lesson.isPreview &&
                                     lesson.videoUrl &&
-                                    (videoSource ? (
-                                      <button
-                                        className={styles.previewButton}
-                                        type="button"
-                                        onClick={() =>
-                                          setPreviewLesson({
-                                            title: lesson.title,
-                                            videoSource,
-                                          })
-                                        }
-                                      >
-                                        <PlayCircleFilledWhiteOutlinedIcon aria-hidden="true" />
-                                        <span>Xem trước</span>
-                                      </button>
+                                    (canWatchVideo ? (
+                                      videoSource ? (
+                                        <button
+                                          className={styles.previewButton}
+                                          type="button"
+                                          onClick={() =>
+                                            setPreviewLesson({
+                                              title: lesson.title,
+                                              videoSource,
+                                            })
+                                          }
+                                        >
+                                          <PlayCircleFilledWhiteOutlinedIcon aria-hidden="true" />
+                                          <span>
+                                            {lesson.isPreview
+                                              ? "Xem trước"
+                                              : "Xem video"}
+                                          </span>
+                                        </button>
+                                      ) : (
+                                        <span
+                                          className={styles.videoStatus}
+                                          role="status"
+                                        >
+                                          Đang tải video bài học...
+                                        </span>
+                                      )
                                     ) : (
-                                      <span
-                                        className={styles.videoStatus}
-                                        role="status"
-                                      >
-                                        Đang tải video bài học...
+                                      <span className={styles.lockedVideoHint}>
+                                        <LockOutlinedIcon aria-hidden="true" />
+                                        <span>Mua khóa học để xem</span>
                                       </span>
                                     ))}
                                   {lesson.duration && (
@@ -359,7 +374,7 @@ export default function CourseDetail({
                 backgroundImage: `linear-gradient(135deg, rgba(20, 17, 44, .12), rgba(20, 17, 44, .25)), url("${courseImage}")`,
               }}
             >
-              <span>{course.mark}</span>
+              {!course.hasCustomThumbnail && <span>{course.mark}</span>}
             </div>
             <div className={styles.purchaseBody}>
               <div className={styles.price}>

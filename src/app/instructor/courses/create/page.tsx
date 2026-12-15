@@ -84,20 +84,52 @@ export default function CreateCoursePage() {
 
   const [formData, setFormData] = useState({
     title: "",
-    subtitle: "",
     category: "Phát triển/Lập trình",
     language: "Tiếng Việt",
     level: "Mọi trình độ",
     price: "",
     originalPrice: "",
     description: "",
-    hasCertificate: true,
-    downloadableResources: 0,
-    practiceTests: 0,
   });
 
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
+  const [thumbnailFile, setThumbnailFile] = useState<File | null>(null);
+  const [thumbnailPreviewUrl, setThumbnailPreviewUrl] = useState("");
+
+  useEffect(() => {
+    return () => {
+      if (thumbnailPreviewUrl) {
+        URL.revokeObjectURL(thumbnailPreviewUrl);
+      }
+    };
+  }, [thumbnailPreviewUrl]);
+
+  const handleThumbnailSelect = (
+    event: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setSaveError("Vui lòng chọn tệp hình ảnh hợp lệ (PNG, JPG, WebP...).");
+      return;
+    }
+
+    setSaveError("");
+    if (thumbnailPreviewUrl) {
+      URL.revokeObjectURL(thumbnailPreviewUrl);
+    }
+    setThumbnailFile(file);
+    setThumbnailPreviewUrl(URL.createObjectURL(file));
+  };
+
+  const handleRemoveThumbnail = () => {
+    if (thumbnailPreviewUrl) {
+      URL.revokeObjectURL(thumbnailPreviewUrl);
+    }
+    setThumbnailFile(null);
+    setThumbnailPreviewUrl("");
+  };
 
   const [learningOutcomes, setLearningOutcomes] = useState<string[]>([""]);
   const [requirements, setRequirements] = useState<string[]>([""]);
@@ -189,21 +221,21 @@ export default function CreateCoursePage() {
       prev.map((s) =>
         s.id === sectionId
           ? {
-              ...s,
-              lectures: [
-                ...s.lectures,
-                {
-                  id: `lec-${Date.now()}`,
-                  title: "",
-                  duration: "05:00",
-                  type: "video",
-                  isPreview: false,
-                  videoUrl: "",
-                  videoFileName: "",
-                  videoPreviewUrl: "",
-                },
-              ],
-            }
+            ...s,
+            lectures: [
+              ...s.lectures,
+              {
+                id: `lec-${Date.now()}`,
+                title: "",
+                duration: "05:00",
+                type: "video",
+                isPreview: false,
+                videoUrl: "",
+                videoFileName: "",
+                videoPreviewUrl: "",
+              },
+            ],
+          }
           : s
       )
     );
@@ -231,11 +263,11 @@ export default function CreateCoursePage() {
       prev.map((s) =>
         s.id === sectionId
           ? {
-              ...s,
-              lectures: s.lectures.map((l) =>
-                l.id === lectureId ? { ...l, [field]: value } : l
-              ),
-            }
+            ...s,
+            lectures: s.lectures.map((l) =>
+              l.id === lectureId ? { ...l, [field]: value } : l
+            ),
+          }
           : s
       )
     );
@@ -256,23 +288,23 @@ export default function CreateCoursePage() {
       prev.map((section) =>
         section.id === sectionId
           ? {
-              ...section,
-              lectures: section.lectures.map((lecture) =>
-                lecture.id === lectureId
-                  ? {
-                      ...lecture,
-                      videoFileName: file.name,
-                      videoFile: file,
-                      videoUrl: "",
-                      videoPreviewUrl: undefined,
-                      duration: "00:00",
-                      title: lecture.title.trim()
-                        ? lecture.title
-                        : file.name.replace(/\.[^/.]+$/, ""),
-                    }
-                  : lecture
-              ),
-            }
+            ...section,
+            lectures: section.lectures.map((lecture) =>
+              lecture.id === lectureId
+                ? {
+                  ...lecture,
+                  videoFileName: file.name,
+                  videoFile: file,
+                  videoUrl: "",
+                  videoPreviewUrl: undefined,
+                  duration: "00:00",
+                  title: lecture.title.trim()
+                    ? lecture.title
+                    : file.name.replace(/\.[^/.]+$/, ""),
+                }
+                : lecture
+            ),
+          }
           : section
       )
     );
@@ -299,16 +331,16 @@ export default function CreateCoursePage() {
         prev.map((s) =>
           s.id === sectionId
             ? {
-                ...s,
-                lectures: s.lectures.map((l) =>
-                  l.id === lectureId && l.videoFile === file
-                    ? {
-                        ...l,
-                        duration: formattedDuration,
-                      }
-                    : l
-                ),
-              }
+              ...s,
+              lectures: s.lectures.map((l) =>
+                l.id === lectureId && l.videoFile === file
+                  ? {
+                    ...l,
+                    duration: formattedDuration,
+                  }
+                  : l
+              ),
+            }
             : s
         )
       );
@@ -347,21 +379,21 @@ export default function CreateCoursePage() {
           prev.map((s) =>
             s.id === sectionId
               ? {
-                  ...s,
-                  lectures: s.lectures.map((l) =>
-                    l.id === lectureId
-                      ? {
-                          ...l,
-                          videoStatus: playback.videoStatus,
-                          videoUrl:
-                            playback.videoStatus === "READY" &&
-                            playback.manifestUrl
-                              ? playback.manifestUrl
-                              : l.videoUrl,
-                        }
-                      : l
-                  ),
-                }
+                ...s,
+                lectures: s.lectures.map((l) =>
+                  l.id === lectureId
+                    ? {
+                      ...l,
+                      videoStatus: playback.videoStatus,
+                      videoUrl:
+                        playback.videoStatus === "READY" &&
+                          playback.manifestUrl
+                          ? playback.manifestUrl
+                          : l.videoUrl,
+                    }
+                    : l
+                ),
+              }
               : s
           )
         );
@@ -393,11 +425,11 @@ export default function CreateCoursePage() {
         prev.map((s) =>
           s.id === sectionId
             ? {
-                ...s,
-                lectures: s.lectures.map((l) =>
-                  l.id === lectureId ? { ...l, ...patch } : l
-                ),
-              }
+              ...s,
+              lectures: s.lectures.map((l) =>
+                l.id === lectureId ? { ...l, ...patch } : l
+              ),
+            }
             : s
         )
       );
@@ -445,6 +477,11 @@ export default function CreateCoursePage() {
 
     try {
       const courseId = String(Date.now());
+      let thumbnailUrl = "";
+      if (thumbnailFile) {
+        thumbnailUrl = `media:thumbnail:${courseId}`;
+        await saveMedia(thumbnailUrl, thumbnailFile);
+      }
 
       const savedSections = await Promise.all(
         sections.map(async (section) => ({
@@ -494,8 +531,8 @@ export default function CreateCoursePage() {
         ownerId: auth.user.id,
         ownerEmail: auth.user.email,
         instructor: auth.user.name,
+        thumbnailUrl,
         title: formData.title.trim(),
-        subtitle: formData.subtitle.trim(),
         category: formData.category,
         language: formData.language,
         level: formData.level,
@@ -503,9 +540,6 @@ export default function CreateCoursePage() {
         originalPrice:
           Number(formData.originalPrice) || Number(formData.price) || 0,
         description: formData.description,
-        hasCertificate: formData.hasCertificate,
-        downloadableResources: Number(formData.downloadableResources) || 0,
-        practiceTests: Number(formData.practiceTests) || 0,
         learningOutcomes: learningOutcomes.filter((item) => item.trim() !== ""),
         requirements: requirements.filter((item) => item.trim() !== ""),
         targetAudiences: targetAudiences.filter((item) => item.trim() !== ""),
@@ -578,17 +612,6 @@ export default function CreateCoursePage() {
                 value={formData.title}
                 onChange={(e) =>
                   setFormData({ ...formData, title: e.target.value })
-                }
-              />
-
-              <TextField
-                label="Tiêu đề phụ (Mô tả ngắn dưới tiêu đề) *"
-                placeholder="Ví dụ: AWS Cloud cho người mới bắt đầu (Tiếng Việt)"
-                required
-                fullWidth
-                value={formData.subtitle}
-                onChange={(e) =>
-                  setFormData({ ...formData, subtitle: e.target.value })
                 }
               />
 
@@ -666,6 +689,66 @@ export default function CreateCoursePage() {
                   }
                 />
               </Stack>
+
+              <Box>
+                <Typography
+                  variant="subtitle2"
+                  sx={{ fontWeight: "bold", mb: 1 }}
+                >
+                  Ảnh bìa khóa học
+                </Typography>
+                <Stack
+                  direction={{ xs: "column", sm: "row" }}
+                  spacing={2}
+                  sx={{ alignItems: { sm: "center" } }}
+                >
+                  <Button
+                    component="label"
+                    variant="outlined"
+                    startIcon={<CloudUploadIcon />}
+                    sx={{ textTransform: "none", fontWeight: 600 }}
+                  >
+                    Chọn ảnh bìa
+                    <input
+                      type="file"
+                      hidden
+                      accept="image/*"
+                      onChange={handleThumbnailSelect}
+                    />
+                  </Button>
+                  {thumbnailFile && (
+                    <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                      <Typography variant="body2" color="text.secondary">
+                        {thumbnailFile.name}
+                      </Typography>
+                      <Button
+                        size="small"
+                        color="error"
+                        onClick={handleRemoveThumbnail}
+                        sx={{ textTransform: "none" }}
+                      >
+                        Xóa ảnh
+                      </Button>
+                    </Stack>
+                  )}
+                </Stack>
+                {thumbnailPreviewUrl && (
+                  <Box
+                    component="img"
+                    src={thumbnailPreviewUrl}
+                    alt="Xem trước ảnh bìa khóa học"
+                    sx={{
+                      mt: 2,
+                      width: "100%",
+                      maxWidth: 360,
+                      aspectRatio: "16 / 9",
+                      objectFit: "cover",
+                      borderRadius: 1,
+                      border: "1px solid #d1d7dc",
+                    }}
+                  />
+                )}
+              </Box>
             </Stack>
           </Paper>
 
@@ -833,65 +916,22 @@ export default function CreateCoursePage() {
 
           <Paper sx={{ p: 3 }}>
             <Typography variant="h6" sx={{ fontWeight: "bold" }} gutterBottom>
-              3. Tài nguyên đi kèm & Mô tả chi tiết
+              3. Mô tả chi tiết khóa học
             </Typography>
             <Divider sx={{ mb: 3 }} />
 
-            <Stack spacing={2.5}>
-              <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
-                <TextField
-                  label="Số tài nguyên có thể tải xuống"
-                  type="number"
-                  fullWidth
-                  value={formData.downloadableResources}
-                  onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      downloadableResources: Number(e.target.value),
-                    })
-                  }
-                />
-                <TextField
-                  label="Số bài kiểm tra thực hành"
-                  type="number"
-                  fullWidth
-                  value={formData.practiceTests}
-                  onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      practiceTests: Number(e.target.value),
-                    })
-                  }
-                />
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      checked={formData.hasCertificate}
-                      onChange={(e) =>
-                        setFormData({
-                          ...formData,
-                          hasCertificate: e.target.checked,
-                        })
-                      }
-                    />
-                  }
-                  label="Cấp giấy chứng nhận hoàn thành"
-                />
-              </Stack>
-
-              <TextField
-                label="Mô tả chi tiết khóa học *"
-                multiline
-                rows={6}
-                required
-                fullWidth
-                placeholder="Giới thiệu chi tiết về khóa học, kinh nghiệm giảng viên, cách thức hỗ trợ học viên..."
-                value={formData.description}
-                onChange={(e) =>
-                  setFormData({ ...formData, description: e.target.value })
-                }
-              />
-            </Stack>
+            <TextField
+              label="Mô tả chi tiết khóa học *"
+              multiline
+              rows={6}
+              required
+              fullWidth
+              placeholder="Giới thiệu chi tiết về khóa học, kinh nghiệm giảng viên, cách thức hỗ trợ học viên..."
+              value={formData.description}
+              onChange={(e) =>
+                setFormData({ ...formData, description: e.target.value })
+              }
+            />
           </Paper>
 
           <Paper sx={{ p: 3 }}>

@@ -119,18 +119,24 @@ export default function CourseLearning({
 
   const progress = store?.progress.find((item) => item.courseId === course.id);
   const completedLessonIds = progress?.completedLessonIds ?? [];
-  const activeLessonId =
-    selectedLessonId ??
-    (progress?.activeLessonId &&
-    lessons.some((lesson) => lesson.id === progress.activeLessonId)
+  const purchaseStatus = getCoursePurchaseStatus(store, course.id);
+  const isEnrolled = purchaseStatus === "approved";
+  const hasPreviewLesson = lessons.some((lesson) => lesson.isPreview);
+  const defaultLessonId = isEnrolled
+    ? progress?.activeLessonId &&
+      lessons.some((lesson) => lesson.id === progress.activeLessonId)
       ? progress.activeLessonId
-      : lessons[0]?.id ?? "");
+      : lessons[0]?.id ?? ""
+    : lessons.find((lesson) => lesson.isPreview)?.id ?? lessons[0]?.id ?? "";
+  const activeLessonId = selectedLessonId ?? defaultLessonId;
   const activeLesson =
     lessons.find((lesson) => lesson.id === activeLessonId) ?? lessons[0];
-  const activeVodLessonId = activeLesson?.vodLessonId
-    ? String(activeLesson.vodLessonId)
-    : "";
-  const lessonVideoUrl = activeLesson?.videoUrl;
+  const canWatchActiveLesson = Boolean(isEnrolled || activeLesson?.isPreview);
+  const activeVodLessonId =
+    canWatchActiveLesson && activeLesson?.vodLessonId
+      ? String(activeLesson.vodLessonId)
+      : "";
+  const lessonVideoUrl = canWatchActiveLesson ? activeLesson?.videoUrl : undefined;
   const savedVideoUrl = lessonVideoUrl?.startsWith("media:")
     ? resolvedMedia[lessonVideoUrl]
     : lessonVideoUrl?.startsWith("/")
@@ -147,24 +153,23 @@ export default function CourseLearning({
     activeVodPlayback?.videoStatus === "READY" && activeVodPlayback.manifestUrl
       ? resolvePlaybackManifestUrl(activeVodPlayback.manifestUrl)
       : undefined;
-  const activeVideoSource = activeLesson
-    ? activeVideoSources[activeLesson.id] ??
-      (vodManifestSrc
-        ? { type: "file" as const, src: vodManifestSrc }
-        : savedVideoUrl
-          ? { type: "file" as const, src: savedVideoUrl }
-          : undefined)
-    : undefined;
+  const activeVideoSource =
+    canWatchActiveLesson && activeLesson
+      ? activeVideoSources[activeLesson.id] ??
+        (vodManifestSrc
+          ? { type: "file" as const, src: vodManifestSrc }
+          : savedVideoUrl
+            ? { type: "file" as const, src: savedVideoUrl }
+            : undefined)
+      : undefined;
   const completedCount = lessons.filter((lesson) =>
     completedLessonIds.includes(lesson.id),
   ).length;
   const percent =
     lessons.length === 0 ? 0 : Math.round((completedCount / lessons.length) * 100);
-  const purchaseStatus = getCoursePurchaseStatus(store, course.id);
-  const isEnrolled = purchaseStatus === "approved";
 
   useEffect(() => {
-    if (!isEnrolled || !activeVodLessonId) {
+    if (!canWatchActiveLesson || !activeVodLessonId) {
       return;
     }
 
@@ -215,7 +220,7 @@ export default function CourseLearning({
         window.clearTimeout(pollTimer);
       }
     };
-  }, [activeVodLessonId, isEnrolled, vodReloadNonce]);
+  }, [activeVodLessonId, canWatchActiveLesson, vodReloadNonce]);
 
   const handleVodProgress = useCallback(
     (currentTime: number, duration: number) => {
@@ -244,6 +249,9 @@ export default function CourseLearning({
   const selectLesson = (lessonId: string) => {
     setSelectedLessonId(lessonId);
     setVideoError("");
+    if (!isEnrolled) {
+      return;
+    }
     updateProgress({
       courseId: course.id,
       completedLessonIds,
@@ -298,7 +306,7 @@ export default function CourseLearning({
     return <p className={styles.error} role="alert">{loadError}</p>;
   }
 
-  if (!isEnrolled) {
+  if (!isEnrolled && !hasPreviewLesson) {
     return (
       <section className={styles.locked}>
         <h2>
@@ -349,7 +357,29 @@ export default function CourseLearning({
         {activeLesson ? (
           <>
             <div className={styles.player}>
-              {activeVideoSource?.type === "file" ? (
+              {!canWatchActiveLesson ? (
+                <div className={styles.playerPlaceholder}>
+                  <p>Cần mua khóa học để xem video này</p>
+                  <span>
+                    {purchaseStatus === "pending"
+                      ? "Đơn hàng của bạn đang chờ Admin duyệt. Video sẽ mở khóa sau khi được duyệt."
+                      : "Bài học này không bật xem trước. Hãy mua khóa học để mở khóa video."}
+                  </span>
+                  <Link
+                    className={styles.primaryLink}
+                    href={
+                      purchaseStatus === "pending"
+                        ? "/my-courses"
+                        : `/courses/${course.id}`
+                    }
+                    style={{ marginTop: "12px" }}
+                  >
+                    {purchaseStatus === "pending"
+                      ? "Xem Khóa học của tôi"
+                      : "Mua khóa học"}
+                  </Link>
+                </div>
+              ) : activeVideoSource?.type === "file" ? (
                 <HlsVideoPlayer
                   key={activeVideoSource.src}
                   className={styles.video}
@@ -415,44 +445,52 @@ export default function CourseLearning({
               )}
             </div>
 
-            <form className={styles.videoForm} onSubmit={playVideo}>
-              <label htmlFor="lesson-video-url">URL video bài học</label>
-              <div className={styles.videoFormRow}>
-                <input
-                  id="lesson-video-url"
-                  type="url"
-                  value={videoUrls[activeLesson.id] ?? ""}
-                  onChange={(event) => {
-                    setVideoUrls((current) => ({
-                      ...current,
-                      [activeLesson.id]: event.target.value,
-                    }));
-                    setVideoError("");
-                  }}
-                  placeholder="https://... (MP4, YouTube hoặc Vimeo)"
-                  required
-                />
-                <button type="submit">Phát video</button>
-              </div>
-              {videoError && <p className={styles.videoError} role="alert">{videoError}</p>}
-            </form>
+            {canWatchActiveLesson && (
+              <form className={styles.videoForm} onSubmit={playVideo}>
+                <label htmlFor="lesson-video-url">URL video bài học</label>
+                <div className={styles.videoFormRow}>
+                  <input
+                    id="lesson-video-url"
+                    type="url"
+                    value={videoUrls[activeLesson.id] ?? ""}
+                    onChange={(event) => {
+                      setVideoUrls((current) => ({
+                        ...current,
+                        [activeLesson.id]: event.target.value,
+                      }));
+                      setVideoError("");
+                    }}
+                    placeholder="https://... (MP4, YouTube hoặc Vimeo)"
+                    required
+                  />
+                  <button type="submit">Phát video</button>
+                </div>
+                {videoError && (
+                  <p className={styles.videoError} role="alert">
+                    {videoError}
+                  </p>
+                )}
+              </form>
+            )}
 
             <div className={styles.lessonHeading}>
               <div>
                 <p>{activeLesson.sectionTitle}</p>
                 <h2>{activeLesson.title}</h2>
               </div>
-              <button
-                type="button"
-                className={styles.completeButton}
-                disabled={completedLessonIds.includes(activeLesson.id)}
-                onClick={markComplete}
-              >
-                <CheckCircleRoundedIcon aria-hidden="true" />
-                {completedLessonIds.includes(activeLesson.id)
-                  ? "Đã hoàn thành"
-                  : "Đánh dấu hoàn thành"}
-              </button>
+              {isEnrolled && (
+                <button
+                  type="button"
+                  className={styles.completeButton}
+                  disabled={completedLessonIds.includes(activeLesson.id)}
+                  onClick={markComplete}
+                >
+                  <CheckCircleRoundedIcon aria-hidden="true" />
+                  {completedLessonIds.includes(activeLesson.id)
+                    ? "Đã hoàn thành"
+                    : "Đánh dấu hoàn thành"}
+                </button>
+              )}
             </div>
 
             <section className={styles.lessonNotes}>
@@ -483,8 +521,10 @@ export default function CourseLearning({
             <h3>{section.title}</h3>
             {section.lessons.map((title, lessonIndex) => {
               const lessonId = `${sectionIndex}-${lessonIndex}`;
+              const lessonMeta = lessons.find((item) => item.id === lessonId);
               const isActive = activeLesson?.id === lessonId;
               const isComplete = completedLessonIds.includes(lessonId);
+              const isPreviewLesson = Boolean(lessonMeta?.isPreview);
 
               return (
                 <button
@@ -497,7 +537,14 @@ export default function CourseLearning({
                   <span className={styles.lessonStatus}>
                     {isComplete ? <CheckCircleRoundedIcon /> : `${lessonIndex + 1}`}
                   </span>
-                  <span>{title}</span>
+                  <span>
+                    {title}
+                    {!isEnrolled && (
+                      <small style={{ display: "block", color: isPreviewLesson ? "#5624d0" : "#6a6f73" }}>
+                        {isPreviewLesson ? "Xem trước miễn phí" : "Cần mua khóa học"}
+                      </small>
+                    )}
+                  </span>
                 </button>
               );
             })}
