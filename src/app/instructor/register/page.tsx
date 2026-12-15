@@ -1,4 +1,4 @@
-  "use client";
+"use client";
 
 import React, { useState } from "react";
 import {
@@ -174,7 +174,7 @@ export default function InstructorRegisterPage() {
         Bạn đã có tài khoản?{" "}
         <MuiLink
           component={Link}
-          href="/login"
+          href="/login?redirect=/instructor/courses"
           sx={{
             color: "#5624d0",
             fontWeight: 700,

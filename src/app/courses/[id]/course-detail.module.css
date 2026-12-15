@@ -281,6 +281,18 @@
   font-size: 19px;
 }
 
+.lockedVideoHint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #6a6f73;
+  font-size: 12px;
+}
+
+.lockedVideoHint :global(.MuiSvgIcon-root) {
+  font-size: 16px;
+}
+
 .lessonDuration {
   min-width: 42px;
   color: #6a6f73;

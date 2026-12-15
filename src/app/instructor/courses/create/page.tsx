@@ -1,17 +1,19 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Alert,
   Box,
   Button,
   Checkbox,
+  Chip,
   Container,
   Divider,
   FormControl,
   FormControlLabel,
   IconButton,
   InputLabel,
+  LinearProgress,
   MenuItem,
   Paper,
   Select,
@@ -22,6 +24,7 @@ import {
 import {
   Add as AddIcon,
   ArrowBack as ArrowBackIcon,
+  CloudUpload as CloudUploadIcon,
   Delete as DeleteIcon,
   Save as SaveIcon,
   VideoLibrary as VideoIcon,
@@ -31,6 +34,11 @@ import { useRouter } from "next/navigation";
 import { saveMedia } from "../../../../lib/media-store";
 import { useAuthSession } from "../../../../lib/use-auth-session";
 import { INSTRUCTOR_COURSES_EVENT } from "../../../../lib/use-catalog-courses";
+import {
+  getLessonPlayback,
+  uploadAndProcessLessonVideo,
+  type VideoStatus,
+} from "../../../../services/vod-api";
 
 const categories = [
   "Phát triển/Lập trình",
@@ -50,6 +58,10 @@ const categories = [
 
 interface LectureItem {
   id: string;
+  vodLessonId?: string;
+  videoStatus?: VideoStatus;
+  uploadProgress?: number;
+  vodError?: string;
   title: string;
   duration: string;
   type: "video" | "article";
@@ -72,20 +84,52 @@ export default function CreateCoursePage() {
 
   const [formData, setFormData] = useState({
     title: "",
-    subtitle: "",
     category: "Phát triển/Lập trình",
     language: "Tiếng Việt",
     level: "Mọi trình độ",
     price: "",
     originalPrice: "",
     description: "",
-    hasCertificate: true,
-    downloadableResources: 0,
-    practiceTests: 0,
   });
 
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
+  const [thumbnailFile, setThumbnailFile] = useState<File | null>(null);
+  const [thumbnailPreviewUrl, setThumbnailPreviewUrl] = useState("");
+
+  useEffect(() => {
+    return () => {
+      if (thumbnailPreviewUrl) {
+        URL.revokeObjectURL(thumbnailPreviewUrl);
+      }
+    };
+  }, [thumbnailPreviewUrl]);
+
+  const handleThumbnailSelect = (
+    event: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setSaveError("Vui lòng chọn tệp hình ảnh hợp lệ (PNG, JPG, WebP...).");
+      return;
+    }
+
+    setSaveError("");
+    if (thumbnailPreviewUrl) {
+      URL.revokeObjectURL(thumbnailPreviewUrl);
+    }
+    setThumbnailFile(file);
+    setThumbnailPreviewUrl(URL.createObjectURL(file));
+  };
+
+  const handleRemoveThumbnail = () => {
+    if (thumbnailPreviewUrl) {
+      URL.revokeObjectURL(thumbnailPreviewUrl);
+    }
+    setThumbnailFile(null);
+    setThumbnailPreviewUrl("");
+  };
 
   const [learningOutcomes, setLearningOutcomes] = useState<string[]>([""]);
   const [requirements, setRequirements] = useState<string[]>([""]);
@@ -177,21 +221,21 @@ export default function CreateCoursePage() {
       prev.map((s) =>
         s.id === sectionId
           ? {
-              ...s,
-              lectures: [
-                ...s.lectures,
-                {
-                  id: `lec-${Date.now()}`,
-                  title: "",
-                  duration: "05:00",
-                  type: "video",
-                  isPreview: false,
-                  videoUrl: "",
-                  videoFileName: "",
-                  videoPreviewUrl: "",
-                },
-              ],
-            }
+            ...s,
+            lectures: [
+              ...s.lectures,
+              {
+                id: `lec-${Date.now()}`,
+                title: "",
+                duration: "05:00",
+                type: "video",
+                isPreview: false,
+                videoUrl: "",
+                videoFileName: "",
+                videoPreviewUrl: "",
+              },
+            ],
+          }
           : s
       )
     );
@@ -219,11 +263,11 @@ export default function CreateCoursePage() {
       prev.map((s) =>
         s.id === sectionId
           ? {
-              ...s,
-              lectures: s.lectures.map((l) =>
-                l.id === lectureId ? { ...l, [field]: value } : l
-              ),
-            }
+            ...s,
+            lectures: s.lectures.map((l) =>
+              l.id === lectureId ? { ...l, [field]: value } : l
+            ),
+          }
           : s
       )
     );
@@ -244,23 +288,23 @@ export default function CreateCoursePage() {
       prev.map((section) =>
         section.id === sectionId
           ? {
-              ...section,
-              lectures: section.lectures.map((lecture) =>
-                lecture.id === lectureId
-                  ? {
-                      ...lecture,
-                      videoFileName: file.name,
-                      videoFile: file,
-                      videoUrl: "",
-                      videoPreviewUrl: undefined,
-                      duration: "00:00",
-                      title: lecture.title.trim()
-                        ? lecture.title
-                        : file.name.replace(/\.[^/.]+$/, ""),
-                    }
-                  : lecture
-              ),
-            }
+            ...section,
+            lectures: section.lectures.map((lecture) =>
+              lecture.id === lectureId
+                ? {
+                  ...lecture,
+                  videoFileName: file.name,
+                  videoFile: file,
+                  videoUrl: "",
+                  videoPreviewUrl: undefined,
+                  duration: "00:00",
+                  title: lecture.title.trim()
+                    ? lecture.title
+                    : file.name.replace(/\.[^/.]+$/, ""),
+                }
+                : lecture
+            ),
+          }
           : section
       )
     );
@@ -287,16 +331,16 @@ export default function CreateCoursePage() {
         prev.map((s) =>
           s.id === sectionId
             ? {
-                ...s,
-                lectures: s.lectures.map((l) =>
-                  l.id === lectureId && l.videoFile === file
-                    ? {
-                        ...l,
-                        duration: formattedDuration,
-                      }
-                    : l
-                ),
-              }
+              ...s,
+              lectures: s.lectures.map((l) =>
+                l.id === lectureId && l.videoFile === file
+                  ? {
+                    ...l,
+                    duration: formattedDuration,
+                  }
+                  : l
+              ),
+            }
             : s
         )
       );
@@ -304,6 +348,122 @@ export default function CreateCoursePage() {
     };
     tempVideo.onerror = releaseObjectUrl;
     tempVideo.src = objectUrl;
+  };
+
+  const pollTimersRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    const timers = pollTimersRef.current;
+    return () => {
+      timers.forEach((timerId) => window.clearTimeout(timerId));
+    };
+  }, []);
+
+  const parseDurationToSeconds = (value: string) => {
+    const parts = value.split(":").map((part) => Number(part.trim()));
+    if (parts.some((n) => !Number.isFinite(n) || n < 0)) return undefined;
+    if (parts.length === 2) return parts[0] * 60 + parts[1];
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    return undefined;
+  };
+
+  const pollVodStatus = (
+    sectionId: string,
+    lectureId: string,
+    vodLessonId: string,
+  ) => {
+    const timerId = window.setTimeout(async () => {
+      try {
+        const playback = await getLessonPlayback(vodLessonId);
+        setSections((prev) =>
+          prev.map((s) =>
+            s.id === sectionId
+              ? {
+                ...s,
+                lectures: s.lectures.map((l) =>
+                  l.id === lectureId
+                    ? {
+                      ...l,
+                      videoStatus: playback.videoStatus,
+                      videoUrl:
+                        playback.videoStatus === "READY" &&
+                          playback.manifestUrl
+                          ? playback.manifestUrl
+                          : l.videoUrl,
+                    }
+                    : l
+                ),
+              }
+              : s
+          )
+        );
+
+        if (
+          playback.videoStatus === "UPLOADING" ||
+          playback.videoStatus === "PROCESSING"
+        ) {
+          pollVodStatus(sectionId, lectureId, vodLessonId);
+        }
+      } catch {
+        // Keep current status if user lacks student enrollment or transient error occurs during polling
+      }
+    }, 4000);
+    pollTimersRef.current.push(timerId);
+  };
+
+  const handleVodUpload = async (sectionId: string, lectureId: string) => {
+    const targetLecture = sections
+      .find((s) => s.id === sectionId)
+      ?.lectures.find((l) => l.id === lectureId);
+    const vodLessonId = targetLecture?.vodLessonId?.trim();
+    if (!targetLecture?.videoFile || !vodLessonId) {
+      return;
+    }
+
+    const patchLecture = (patch: Partial<LectureItem>) => {
+      setSections((prev) =>
+        prev.map((s) =>
+          s.id === sectionId
+            ? {
+              ...s,
+              lectures: s.lectures.map((l) =>
+                l.id === lectureId ? { ...l, ...patch } : l
+              ),
+            }
+            : s
+        )
+      );
+    };
+
+    patchLecture({
+      vodError: "",
+      uploadProgress: 0,
+      videoStatus: "UPLOADING",
+    });
+
+    try {
+      await uploadAndProcessLessonVideo({
+        lessonId: vodLessonId,
+        file: targetLecture.videoFile,
+        durationSeconds: parseDurationToSeconds(targetLecture.duration),
+        onStatusChange: (status) => patchLecture({ videoStatus: status }),
+        onProgress: (percent) => patchLecture({ uploadProgress: percent }),
+      });
+      patchLecture({
+        videoStatus: "PROCESSING",
+        uploadProgress: 100,
+        videoUrl: `/vod/lessons/${encodeURIComponent(vodLessonId)}/hls/master.m3u8`,
+      });
+      pollVodStatus(sectionId, lectureId, vodLessonId);
+    } catch (err) {
+      patchLecture({
+        videoStatus: "FAILED",
+        vodError:
+          err instanceof Error
+            ? err.message
+            : "Không thể upload video lên R2/HLS.",
+      });
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -317,6 +477,11 @@ export default function CreateCoursePage() {
 
     try {
       const courseId = String(Date.now());
+      let thumbnailUrl = "";
+      if (thumbnailFile) {
+        thumbnailUrl = `media:thumbnail:${courseId}`;
+        await saveMedia(thumbnailUrl, thumbnailFile);
+      }
 
       const savedSections = await Promise.all(
         sections.map(async (section) => ({
@@ -324,12 +489,32 @@ export default function CreateCoursePage() {
           lectures: await Promise.all(
             section.lectures.map(async (lecture) => {
               let videoUrl = lecture.videoUrl;
-              if (lecture.videoFile) {
+              let videoStatus = lecture.videoStatus;
+              const trimmedVodId = lecture.vodLessonId?.trim();
+
+              if (lecture.videoFile && trimmedVodId) {
+                if (videoStatus !== "READY" && videoStatus !== "PROCESSING") {
+                  await uploadAndProcessLessonVideo({
+                    lessonId: trimmedVodId,
+                    file: lecture.videoFile,
+                    durationSeconds: parseDurationToSeconds(lecture.duration),
+                  });
+                  videoStatus = "PROCESSING";
+                }
+                videoUrl =
+                  videoUrl && !videoUrl.startsWith("media:")
+                    ? videoUrl
+                    : `/vod/lessons/${encodeURIComponent(trimmedVodId)}/hls/master.m3u8`;
+              } else if (lecture.videoFile) {
                 videoUrl = `media:lecture:${courseId}:${lecture.id}`;
                 await saveMedia(videoUrl, lecture.videoFile);
               }
               return {
                 ...lecture,
+                vodLessonId: trimmedVodId || undefined,
+                videoStatus,
+                uploadProgress: undefined,
+                vodError: undefined,
                 videoUrl,
                 videoPreviewUrl: lecture.videoFile
                   ? undefined
@@ -346,8 +531,8 @@ export default function CreateCoursePage() {
         ownerId: auth.user.id,
         ownerEmail: auth.user.email,
         instructor: auth.user.name,
+        thumbnailUrl,
         title: formData.title.trim(),
-        subtitle: formData.subtitle.trim(),
         category: formData.category,
         language: formData.language,
         level: formData.level,
@@ -355,9 +540,6 @@ export default function CreateCoursePage() {
         originalPrice:
           Number(formData.originalPrice) || Number(formData.price) || 0,
         description: formData.description,
-        hasCertificate: formData.hasCertificate,
-        downloadableResources: Number(formData.downloadableResources) || 0,
-        practiceTests: Number(formData.practiceTests) || 0,
         learningOutcomes: learningOutcomes.filter((item) => item.trim() !== ""),
         requirements: requirements.filter((item) => item.trim() !== ""),
         targetAudiences: targetAudiences.filter((item) => item.trim() !== ""),
@@ -430,17 +612,6 @@ export default function CreateCoursePage() {
                 value={formData.title}
                 onChange={(e) =>
                   setFormData({ ...formData, title: e.target.value })
-                }
-              />
-
-              <TextField
-                label="Tiêu đề phụ (Mô tả ngắn dưới tiêu đề) *"
-                placeholder="Ví dụ: AWS Cloud cho người mới bắt đầu (Tiếng Việt)"
-                required
-                fullWidth
-                value={formData.subtitle}
-                onChange={(e) =>
-                  setFormData({ ...formData, subtitle: e.target.value })
                 }
               />
 
@@ -518,6 +689,66 @@ export default function CreateCoursePage() {
                   }
                 />
               </Stack>
+
+              <Box>
+                <Typography
+                  variant="subtitle2"
+                  sx={{ fontWeight: "bold", mb: 1 }}
+                >
+                  Ảnh bìa khóa học
+                </Typography>
+                <Stack
+                  direction={{ xs: "column", sm: "row" }}
+                  spacing={2}
+                  sx={{ alignItems: { sm: "center" } }}
+                >
+                  <Button
+                    component="label"
+                    variant="outlined"
+                    startIcon={<CloudUploadIcon />}
+                    sx={{ textTransform: "none", fontWeight: 600 }}
+                  >
+                    Chọn ảnh bìa
+                    <input
+                      type="file"
+                      hidden
+                      accept="image/*"
+                      onChange={handleThumbnailSelect}
+                    />
+                  </Button>
+                  {thumbnailFile && (
+                    <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
+                      <Typography variant="body2" color="text.secondary">
+                        {thumbnailFile.name}
+                      </Typography>
+                      <Button
+                        size="small"
+                        color="error"
+                        onClick={handleRemoveThumbnail}
+                        sx={{ textTransform: "none" }}
+                      >
+                        Xóa ảnh
+                      </Button>
+                    </Stack>
+                  )}
+                </Stack>
+                {thumbnailPreviewUrl && (
+                  <Box
+                    component="img"
+                    src={thumbnailPreviewUrl}
+                    alt="Xem trước ảnh bìa khóa học"
+                    sx={{
+                      mt: 2,
+                      width: "100%",
+                      maxWidth: 360,
+                      aspectRatio: "16 / 9",
+                      objectFit: "cover",
+                      borderRadius: 1,
+                      border: "1px solid #d1d7dc",
+                    }}
+                  />
+                )}
+              </Box>
             </Stack>
           </Paper>
 
@@ -685,65 +916,22 @@ export default function CreateCoursePage() {
 
           <Paper sx={{ p: 3 }}>
             <Typography variant="h6" sx={{ fontWeight: "bold" }} gutterBottom>
-              3. Tài nguyên đi kèm & Mô tả chi tiết
+              3. Mô tả chi tiết khóa học
             </Typography>
             <Divider sx={{ mb: 3 }} />
 
-            <Stack spacing={2.5}>
-              <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
-                <TextField
-                  label="Số tài nguyên có thể tải xuống"
-                  type="number"
-                  fullWidth
-                  value={formData.downloadableResources}
-                  onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      downloadableResources: Number(e.target.value),
-                    })
-                  }
-                />
-                <TextField
-                  label="Số bài kiểm tra thực hành"
-                  type="number"
-                  fullWidth
-                  value={formData.practiceTests}
-                  onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      practiceTests: Number(e.target.value),
-                    })
-                  }
-                />
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      checked={formData.hasCertificate}
-                      onChange={(e) =>
-                        setFormData({
-                          ...formData,
-                          hasCertificate: e.target.checked,
-                        })
-                      }
-                    />
-                  }
-                  label="Cấp giấy chứng nhận hoàn thành"
-                />
-              </Stack>
-
-              <TextField
-                label="Mô tả chi tiết khóa học *"
-                multiline
-                rows={6}
-                required
-                fullWidth
-                placeholder="Giới thiệu chi tiết về khóa học, kinh nghiệm giảng viên, cách thức hỗ trợ học viên..."
-                value={formData.description}
-                onChange={(e) =>
-                  setFormData({ ...formData, description: e.target.value })
-                }
-              />
-            </Stack>
+            <TextField
+              label="Mô tả chi tiết khóa học *"
+              multiline
+              rows={6}
+              required
+              fullWidth
+              placeholder="Giới thiệu chi tiết về khóa học, kinh nghiệm giảng viên, cách thức hỗ trợ học viên..."
+              value={formData.description}
+              onChange={(e) =>
+                setFormData({ ...formData, description: e.target.value })
+              }
+            />
           </Paper>
 
           <Paper sx={{ p: 3 }}>
@@ -883,33 +1071,101 @@ export default function CreateCoursePage() {
                           />
 
                           {lecture.type === "video" && (
-                            <Stack spacing={1} sx={{ minWidth: { md: 220 } }}>
-                              <Button
-                                component="label"
-                                variant="outlined"
-                                size="small"
-                                startIcon={<VideoIcon />}
-                              >
-                                {lecture.videoFileName
-                                  ? "Đổi video"
-                                  : "Chọn video"}
-                                <input
-                                  type="file"
-                                  accept="video/*"
-                                  hidden
+                            <Stack spacing={1} sx={{ minWidth: { md: 250 } }}>
+                              <Stack direction="row" spacing={1}>
+                                <TextField
+                                  size="small"
+                                  label="Lesson ID (VOD)"
+                                  placeholder="vd: 1"
+                                  value={lecture.vodLessonId ?? ""}
                                   onChange={(e) =>
-                                    handleVideoFileChange(
+                                    handleLectureChange(
                                       section.id,
                                       lecture.id,
-                                      e.target.files?.[0]
+                                      "vodLessonId",
+                                      e.target.value
                                     )
                                   }
+                                  sx={{ width: 120 }}
                                 />
-                              </Button>
+                                <Button
+                                  component="label"
+                                  variant="outlined"
+                                  size="small"
+                                  startIcon={<VideoIcon />}
+                                  sx={{ whiteSpace: "nowrap" }}
+                                >
+                                  {lecture.videoFileName
+                                    ? "Đổi video"
+                                    : "Chọn video"}
+                                  <input
+                                    type="file"
+                                    accept="video/*"
+                                    hidden
+                                    onChange={(e) =>
+                                      handleVideoFileChange(
+                                        section.id,
+                                        lecture.id,
+                                        e.target.files?.[0]
+                                      )
+                                    }
+                                  />
+                                </Button>
+                              </Stack>
 
                               {lecture.videoFileName && (
                                 <Typography variant="caption" noWrap>
                                   {lecture.videoFileName}
+                                </Typography>
+                              )}
+
+                              {lecture.videoFile && lecture.vodLessonId?.trim() && (
+                                <Button
+                                  variant="contained"
+                                  size="small"
+                                  startIcon={<CloudUploadIcon />}
+                                  disabled={
+                                    lecture.videoStatus === "UPLOADING" ||
+                                    lecture.videoStatus === "PROCESSING"
+                                  }
+                                  onClick={() =>
+                                    void handleVodUpload(section.id, lecture.id)
+                                  }
+                                  sx={{ textTransform: "none" }}
+                                >
+                                  {lecture.videoStatus === "UPLOADING"
+                                    ? `Đang tải R2 (${lecture.uploadProgress ?? 0}%)`
+                                    : lecture.videoStatus === "PROCESSING"
+                                      ? "Đang nén HLS..."
+                                      : "Upload R2 & Nén HLS"}
+                                </Button>
+                              )}
+
+                              {lecture.videoStatus === "UPLOADING" && (
+                                <LinearProgress
+                                  variant="determinate"
+                                  value={lecture.uploadProgress ?? 0}
+                                />
+                              )}
+
+                              {lecture.videoStatus && (
+                                <Chip
+                                  size="small"
+                                  label={`VOD: ${lecture.videoStatus}`}
+                                  color={
+                                    lecture.videoStatus === "READY"
+                                      ? "success"
+                                      : lecture.videoStatus === "FAILED"
+                                        ? "error"
+                                        : "info"
+                                  }
+                                  sx={{ alignSelf: "flex-start" }}
+                                />
+                              )}
+
+                              {lecture.vodError && (
+                                <Typography variant="caption" color="error">
+                                  {lecture.vodError}
                                 </Typography>
                               )}
                             </Stack>

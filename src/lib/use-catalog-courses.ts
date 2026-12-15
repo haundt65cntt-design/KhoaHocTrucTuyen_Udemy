@@ -14,6 +14,8 @@ export const INSTRUCTOR_COURSES_EVENT = "instructor-courses-change";
 
 export interface StoredLectureItem {
   id?: string;
+  vodLessonId?: string | number;
+  videoStatus?: "UPLOADING" | "PROCESSING" | "READY" | "FAILED";
   title?: string;
   duration?: string;
   type?: "video" | "article";
@@ -207,6 +209,8 @@ export function toCatalogCourseDetails(
     const lectures = Array.isArray(section.lectures) ? section.lectures : [];
     const lessonItems: CurriculumLesson[] = lectures.map((lec, lecIndex) => ({
       id: lec.id || `${sectionIndex}-${lecIndex}`,
+      vodLessonId: lec.vodLessonId,
+      videoStatus: lec.videoStatus,
       title: (lec.title || "").trim() || `Bài giảng ${lecIndex + 1}`,
       duration: lec.duration || "05:00",
       type: lec.type === "article" ? "article" : "video",
