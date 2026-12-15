@@ -30,95 +30,126 @@ import {
 import {
   Lock as LockIcon,
   LockOpen as UnlockIcon,
+  Refresh as RefreshIcon,
   Search as SearchIcon,
   Visibility as ViewIcon,
 } from "@mui/icons-material";
 import { AdminPageHeader } from "../../../components/admin-page-header";
 import {
+  computeUnifiedPlatformMetrics,
   formatDateVi,
   USER_ROLE_META,
   USER_STATUS_META,
+  type ComputedUserActivity,
 } from "../../../lib/admin-helpers";
 import {
   formatVnd,
+  syncBackendUsersToAdminStore,
   toggleUserLock,
-  type AdminUserRecord,
   type AdminUserRole,
   type AdminUserStatus,
 } from "../../../lib/admin-store";
+import { fetchBackendUsers } from "../../../lib/auth-api";
 import { useAdminStore } from "../../../lib/use-admin-store";
+import { useStudentStore } from "../../../lib/use-student-store";
 
 export default function AdminUsersPage() {
   const { store, error } = useAdminStore();
+  const { store: studentStore } = useStudentStore();
   const [searchTerm, setSearchTerm] = useState("");
   const [roleFilter, setRoleFilter] = useState<AdminUserRole | "ALL">("ALL");
   const [statusFilter, setStatusFilter] = useState<AdminUserStatus | "ALL">(
     "ALL",
   );
 
-  const [selectedUser, setSelectedUser] = useState<AdminUserRecord | null>(
+  const [selectedActivity, setSelectedActivity] =
+    useState<ComputedUserActivity | null>(null);
+  const [lockTarget, setLockTarget] = useState<ComputedUserActivity | null>(
     null,
   );
-  const [lockTarget, setLockTarget] = useState<AdminUserRecord | null>(null);
   const [lockReason, setLockReason] = useState("");
+  const [isSyncing, setIsSyncing] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
-  const filteredUsers = useMemo(() => {
-    if (!store) return [];
+  const metrics = useMemo(() => {
+    if (!store) return null;
+    return computeUnifiedPlatformMetrics(store, studentStore);
+  }, [store, studentStore]);
+
+  const filteredActivities = useMemo(() => {
+    if (!metrics) return [];
     const normalized = searchTerm.trim().toLowerCase();
-    return store.users.filter((user) => {
-      const matchesRole = roleFilter === "ALL" || user.vaiTro === roleFilter;
-      const matchesStatus =
-        statusFilter === "ALL" || user.trangThai === statusFilter;
-      const matchesQuery =
-        !normalized ||
-        user.hoTen.toLowerCase().includes(normalized) ||
-        user.email.toLowerCase().includes(normalized);
-      return matchesRole && matchesStatus && matchesQuery;
-    });
-  }, [store, searchTerm, roleFilter, statusFilter]);
+    return [...metrics.userActivities]
+      .filter(({ user }) => {
+        const matchesRole = roleFilter === "ALL" || user.vaiTro === roleFilter;
+        const matchesStatus =
+          statusFilter === "ALL" || user.trangThai === statusFilter;
+        const matchesQuery =
+          !normalized ||
+          user.hoTen.toLowerCase().includes(normalized) ||
+          user.email.toLowerCase().includes(normalized);
+        return matchesRole && matchesStatus && matchesQuery;
+      })
+      .sort(
+        (a, b) =>
+          Date.parse(b.user.ngayTao) - Date.parse(a.user.ngayTao) ||
+          b.user.id - a.user.id,
+      );
+  }, [metrics, searchTerm, roleFilter, statusFilter]);
+
+  const handleSyncBackend = async () => {
+    setIsSyncing(true);
+    try {
+      const users = await fetchBackendUsers();
+      syncBackendUsersToAdminStore(users);
+      setToast(`Đã đồng bộ ${users.length} tài khoản từ máy chủ Backend.`);
+    } catch {
+      setToast("Không thể tải danh sách tài khoản từ máy chủ Backend.");
+    } finally {
+      setIsSyncing(false);
+    }
+  };
 
   const handleConfirmLock = () => {
     if (!lockTarget) return;
-    toggleUserLock(lockTarget.id, "BiKhoa", lockReason);
-    setToast(`Đã khóa tài khoản ${lockTarget.hoTen}.`);
+    toggleUserLock(lockTarget.user.id, "BiKhoa", lockReason);
+    setToast(`Đã khóa tài khoản ${lockTarget.user.hoTen}.`);
     setLockTarget(null);
     setLockReason("");
   };
 
-  const handleUnlock = (user: AdminUserRecord) => {
-    toggleUserLock(user.id, "HoatDong");
-    setToast(`Đã mở khóa tài khoản ${user.hoTen}.`);
+  const handleUnlock = (activity: ComputedUserActivity) => {
+    toggleUserLock(activity.user.id, "HoatDong");
+    setToast(`Đã mở khóa tài khoản ${activity.user.hoTen}.`);
   };
 
   if (error) return <Alert severity="error">{error}</Alert>;
-  if (!store) return null;
+  if (!store || !metrics) return null;
 
-  const activeCount = store.users.filter(
-    (u) => u.trangThai === "HoatDong",
-  ).length;
-  const lockedCount = store.users.filter(
-    (u) => u.trangThai === "BiKhoa",
-  ).length;
+  const { userBreakdown } = metrics;
 
   return (
     <Box>
       <AdminPageHeader
         title="Quản lý người dùng"
-        subtitle="Xem thông tin chi tiết, kiểm soát trạng thái khóa hoặc mở khóa tài khoản học viên và giảng viên."
+        subtitle="Quản lý tập trung Học viên (Sinh viên), Giảng viên và Quản trị viên — số liệu khóa học và tài chính tự động đồng bộ."
         action={
-          <Stack direction="row" spacing={1}>
-            <Chip label={`Tổng: ${store.users.length}`} />
-            <Chip
-              label={`Hoạt động: ${activeCount}`}
-              color="success"
+          <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap", alignItems: "center" }}>
+            <Chip label={`Tổng: ${userBreakdown.total}`} />
+            <Chip label={`Học viên: ${userBreakdown.hocVien}`} variant="outlined" />
+            <Chip label={`Giảng viên: ${userBreakdown.giangVien}`} color="primary" variant="outlined" />
+            <Chip label={`Hoạt động: ${userBreakdown.active}`} color="success" variant="outlined" />
+            <Chip label={`Bị khóa: ${userBreakdown.locked}`} color="error" variant="outlined" />
+            <Button
+              size="small"
               variant="outlined"
-            />
-            <Chip
-              label={`Bị khóa: ${lockedCount}`}
-              color="error"
-              variant="outlined"
-            />
+              startIcon={<RefreshIcon fontSize="small" />}
+              disabled={isSyncing}
+              onClick={handleSyncBackend}
+              sx={{ textTransform: "none", fontWeight: 600 }}
+            >
+              {isSyncing ? "Đang đồng bộ..." : "Đồng bộ từ API"}
+            </Button>
           </Stack>
         }
       />
@@ -200,7 +231,7 @@ export default function AdminUsersPage() {
               <TableCell sx={{ fontWeight: 700 }}>Người dùng</TableCell>
               <TableCell sx={{ fontWeight: 700 }}>Vai trò</TableCell>
               <TableCell sx={{ fontWeight: 700 }}>Khóa học</TableCell>
-              <TableCell sx={{ fontWeight: 700 }}>Tổng chi tiêu</TableCell>
+              <TableCell sx={{ fontWeight: 700 }}>Chi tiêu / Thu nhập</TableCell>
               <TableCell sx={{ fontWeight: 700 }}>Ngày tham gia</TableCell>
               <TableCell sx={{ fontWeight: 700 }}>Trạng thái</TableCell>
               <TableCell align="right" sx={{ fontWeight: 700 }}>
@@ -209,13 +240,14 @@ export default function AdminUsersPage() {
             </TableRow>
           </TableHead>
           <TableBody>
-            {filteredUsers.length > 0 ? (
-              filteredUsers.map((user) => {
+            {filteredActivities.length > 0 ? (
+              filteredActivities.map((activity) => {
+                const { user, courseCount, totalAmount, orderCount } = activity;
                 const roleMeta = USER_ROLE_META[user.vaiTro];
                 const statusMeta = USER_STATUS_META[user.trangThai];
                 const isAdmin = user.vaiTro === "Admin";
                 return (
-                  <TableRow key={user.id} hover>
+                  <TableRow key={`${user.id}-${user.email}`} hover>
                     <TableCell>
                       <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
                         <Avatar
@@ -247,11 +279,23 @@ export default function AdminUsersPage() {
                         variant="outlined"
                       />
                     </TableCell>
-                    <TableCell>{user.soKhoaHoc}</TableCell>
+                    <TableCell>
+                      <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                        {courseCount} khóa học
+                      </Typography>
+                      {user.vaiTro === "GiangVien" && (
+                        <Typography variant="caption" color="text.secondary">
+                          {orderCount} lượt ghi danh
+                        </Typography>
+                      )}
+                      {user.vaiTro === "HocVien" && orderCount > 0 && (
+                        <Typography variant="caption" color="text.secondary">
+                          {orderCount} đơn đã duyệt
+                        </Typography>
+                      )}
+                    </TableCell>
                     <TableCell sx={{ fontWeight: 600 }}>
-                      {user.tongChiTieu > 0
-                        ? formatVnd(user.tongChiTieu)
-                        : "—"}
+                      {totalAmount > 0 ? formatVnd(totalAmount) : "0 ₫"}
                     </TableCell>
                     <TableCell sx={{ fontSize: 13, color: "#6a6f73" }}>
                       {formatDateVi(user.ngayTao)}
@@ -273,7 +317,7 @@ export default function AdminUsersPage() {
                           <IconButton
                             size="small"
                             aria-label={`Xem ${user.hoTen}`}
-                            onClick={() => setSelectedUser(user)}
+                            onClick={() => setSelectedActivity(activity)}
                           >
                             <ViewIcon fontSize="small" />
                           </IconButton>
@@ -285,7 +329,7 @@ export default function AdminUsersPage() {
                                 size="small"
                                 color="success"
                                 aria-label={`Mở khóa ${user.hoTen}`}
-                                onClick={() => handleUnlock(user)}
+                                onClick={() => handleUnlock(activity)}
                               >
                                 <UnlockIcon fontSize="small" />
                               </IconButton>
@@ -297,7 +341,7 @@ export default function AdminUsersPage() {
                                 color="error"
                                 aria-label={`Khóa ${user.hoTen}`}
                                 onClick={() => {
-                                  setLockTarget(user);
+                                  setLockTarget(activity);
                                   setLockReason("");
                                 }}
                               >
@@ -324,15 +368,15 @@ export default function AdminUsersPage() {
       </TableContainer>
 
       <Dialog
-        open={Boolean(selectedUser)}
-        onClose={() => setSelectedUser(null)}
+        open={Boolean(selectedActivity)}
+        onClose={() => setSelectedActivity(null)}
         maxWidth="sm"
         fullWidth
       >
-        {selectedUser && (
+        {selectedActivity && (
           <>
             <DialogTitle sx={{ fontWeight: 700 }}>
-              Hồ sơ người dùng #{selectedUser.id}
+              Hồ sơ người dùng #{selectedActivity.user.id}
             </DialogTitle>
             <DialogContent dividers>
               <Stack spacing={2}>
@@ -346,14 +390,14 @@ export default function AdminUsersPage() {
                       fontWeight: 700,
                     }}
                   >
-                    {selectedUser.hoTen.charAt(0).toUpperCase()}
+                    {selectedActivity.user.hoTen.charAt(0).toUpperCase()}
                   </Avatar>
                   <Box>
                     <Typography variant="h6" sx={{ fontWeight: 700 }}>
-                      {selectedUser.hoTen}
+                      {selectedActivity.user.hoTen}
                     </Typography>
                     <Typography variant="body2" color="text.secondary">
-                      {selectedUser.email}
+                      {selectedActivity.user.email}
                     </Typography>
                   </Box>
                 </Stack>
@@ -370,7 +414,7 @@ export default function AdminUsersPage() {
                       Vai trò
                     </Typography>
                     <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                      {USER_ROLE_META[selectedUser.vaiTro].label}
+                      {USER_ROLE_META[selectedActivity.user.vaiTro].label}
                     </Typography>
                   </Box>
                   <Box>
@@ -379,8 +423,12 @@ export default function AdminUsersPage() {
                     </Typography>
                     <Box sx={{ mt: 0.5 }}>
                       <Chip
-                        label={USER_STATUS_META[selectedUser.trangThai].label}
-                        color={USER_STATUS_META[selectedUser.trangThai].color}
+                        label={
+                          USER_STATUS_META[selectedActivity.user.trangThai].label
+                        }
+                        color={
+                          USER_STATUS_META[selectedActivity.user.trangThai].color
+                        }
                         size="small"
                       />
                     </Box>
@@ -390,15 +438,18 @@ export default function AdminUsersPage() {
                       Ngày tạo tài khoản
                     </Typography>
                     <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                      {formatDateVi(selectedUser.ngayTao)}
+                      {formatDateVi(selectedActivity.user.ngayTao)}
                     </Typography>
                   </Box>
                   <Box>
                     <Typography variant="caption" color="text.secondary">
-                      Số khóa học liên quan
+                      {selectedActivity.user.vaiTro === "GiangVien"
+                        ? "Khóa học giảng dạy & Thu nhập"
+                        : "Khóa học đã duyệt & Chi tiêu"}
                     </Typography>
                     <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                      {selectedUser.soKhoaHoc} khóa học
+                      {selectedActivity.courseCount} khóa ·{" "}
+                      {formatVnd(selectedActivity.totalAmount)}
                     </Typography>
                   </Box>
                 </Box>
@@ -407,18 +458,19 @@ export default function AdminUsersPage() {
                     Giới thiệu
                   </Typography>
                   <Typography variant="body2" sx={{ mt: 0.5 }}>
-                    {selectedUser.gioiThieu}
+                    {selectedActivity.user.gioiThieu}
                   </Typography>
                 </Box>
-                {selectedUser.lyDoKhoa && (
+                {selectedActivity.user.lyDoKhoa && (
                   <Alert severity="error">
-                    <strong>Lý do khóa:</strong> {selectedUser.lyDoKhoa}
+                    <strong>Lý do khóa:</strong>{" "}
+                    {selectedActivity.user.lyDoKhoa}
                   </Alert>
                 )}
               </Stack>
             </DialogContent>
             <DialogActions sx={{ px: 3, py: 2 }}>
-              <Button onClick={() => setSelectedUser(null)}>Đóng</Button>
+              <Button onClick={() => setSelectedActivity(null)}>Đóng</Button>
             </DialogActions>
           </>
         )}
@@ -436,8 +488,9 @@ export default function AdminUsersPage() {
         <DialogContent>
           <Typography variant="body2" sx={{ mb: 2 }}>
             Bạn đang khóa tài khoản{" "}
-            <strong>{lockTarget?.hoTen}</strong> ({lockTarget?.email}). Người
-            dùng sẽ không thể đăng nhập cho đến khi được mở khóa.
+            <strong>{lockTarget?.user.hoTen}</strong> (
+            {lockTarget?.user.email}). Người dùng sẽ không thể đăng nhập cho đến
+            khi được mở khóa.
           </Typography>
           <TextField
             fullWidth

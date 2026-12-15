@@ -31,6 +31,7 @@ import {
   AdminStatCard,
 } from "../../../components/admin-page-header";
 import {
+  computeUnifiedPlatformMetrics,
   downloadCsvFile,
   mergeOrdersWithStudentStore,
 } from "../../../lib/admin-helpers";
@@ -38,126 +39,75 @@ import { formatVnd } from "../../../lib/admin-store";
 import { useAdminStore } from "../../../lib/use-admin-store";
 import { useStudentStore } from "../../../lib/use-student-store";
 
-type ReportRange = "30days" | "6months" | "all";
-
-const RANGE_MULTIPLIER: Record<ReportRange, number> = {
-  "30days": 1,
-  "6months": 4.2,
-  all: 6.5,
-};
+type ReportRange = "7days" | "30days" | "all";
 
 export default function AdminReportsPage() {
   const { store, error } = useAdminStore();
   const { store: studentStore } = useStudentStore();
-  const [range, setRange] = useState<ReportRange>("6months");
+  const [range, setRange] = useState<ReportRange>("all");
 
   const report = useMemo(() => {
     if (!store) return null;
 
-    const orders = mergeOrdersWithStudentStore(store.orders, studentStore);
-    const paidOrders = orders.filter((o) => o.trangThai === "DaThanhToan");
-    const refundedOrders = orders.filter(
-      (o) =>
-        o.trangThai === "DaHoanTien" || o.trangThai === "HoanTienMotPhan",
+    const mergedOrders = mergeOrdersWithStudentStore(store.orders, studentStore);
+    const referenceMs =
+      mergedOrders.length > 0
+        ? Math.max(...mergedOrders.map((o) => Date.parse(o.ngayTao) || 0))
+        : 0;
+    const daysLimit = range === "7days" ? 7 : range === "30days" ? 30 : null;
+
+    const filteredOrders =
+      daysLimit === null
+        ? mergedOrders
+        : mergedOrders.filter((order) => {
+            const createdMs = Date.parse(order.ngayTao);
+            if (Number.isNaN(createdMs)) return true;
+            return referenceMs - createdMs <= daysLimit * 86400000;
+          });
+
+    const unified = computeUnifiedPlatformMetrics(
+      store,
+      studentStore,
+      filteredOrders,
     );
 
-    const factor = RANGE_MULTIPLIER[range];
-    const basePaid = paidOrders.reduce((s, o) => s + o.tongThanhToan, 0);
-    const baseDiscount = paidOrders.reduce((s, o) => s + o.soTienGiam, 0);
-    const baseRefund = refundedOrders.reduce((s, o) => s + o.tongThanhToan, 0);
-
-    const grossRevenue = Math.round((basePaid + baseDiscount) * factor);
-    const totalRefund = Math.round(baseRefund * factor);
-    const netRevenue = Math.round(basePaid * factor);
-    const commissionRate = store.settings.tyLeHoaHongNenTang / 100;
-    const platformCommission = Math.round(netRevenue * commissionRate);
-    const instructorPayout = netRevenue - platformCommission;
-
-    const categoryMap = new Map<
-      string,
-      { category: string; courses: number; students: number; revenue: number }
-    >();
-
-    for (const course of store.courses) {
-      const current = categoryMap.get(course.danhMuc) ?? {
-        category: course.danhMuc,
-        courses: 0,
-        students: 0,
-        revenue: 0,
-      };
-      const effectivePrice = course.giaKhuyenMai ?? course.giaGoc;
-      current.courses += 1;
-      current.students += course.soHocVien;
-      current.revenue += Math.round(
-        (course.soHocVien * effectivePrice) / 100,
-      );
-      categoryMap.set(course.danhMuc, current);
-    }
-
-    const byCategory = Array.from(categoryMap.values()).sort(
-      (a, b) => b.revenue - a.revenue,
-    );
     const maxCategoryRevenue = Math.max(
-      ...byCategory.map((item) => item.revenue),
+      ...unified.categoryMetrics.map((item) => item.paidRevenue),
       1,
     );
 
-    const topCourses = [...store.courses]
-      .filter((c) => c.trangThai === "DaDuyet")
-      .map((course) => {
-        const price = course.giaKhuyenMai ?? course.giaGoc;
-        const estimatedRevenue = Math.round((course.soHocVien * price) / 120);
+    const topCourses = [...unified.courseMetrics]
+      .filter((m) => m.course.trangThai === "DaDuyet")
+      .sort(
+        (a, b) =>
+          b.paidRevenue - a.paidRevenue ||
+          b.paidEnrollments - a.paidEnrollments,
+      );
+
+    const topInstructors = unified.userActivities
+      .filter((entry) => entry.user.vaiTro === "GiangVien")
+      .map((entry) => {
+        const gross = unified.courseMetrics
+          .filter(
+            (m) =>
+              m.course.emailGiangVien.toLowerCase() ===
+                entry.user.email.toLowerCase() ||
+              m.course.giangVien === entry.user.hoTen,
+          )
+          .reduce((sum, m) => sum + m.paidRevenue, 0);
         return {
-          ...course,
-          estimatedRevenue,
-          platformShare: Math.round(estimatedRevenue * commissionRate),
+          name: entry.user.hoTen,
+          email: entry.user.email,
+          courses: entry.courseCount,
+          enrollments: entry.orderCount,
+          gross,
+          netInstructor: entry.totalAmount,
         };
       })
-      .sort((a, b) => b.estimatedRevenue - a.estimatedRevenue)
-      .slice(0, 5);
-
-    const instructorMap = new Map<
-      string,
-      {
-        name: string;
-        email: string;
-        courses: number;
-        students: number;
-        gross: number;
-        netInstructor: number;
-      }
-    >();
-
-    for (const course of store.courses) {
-      const price = course.giaKhuyenMai ?? course.giaGoc;
-      const estimatedGross = Math.round((course.soHocVien * price) / 120);
-      const current = instructorMap.get(course.giangVien) ?? {
-        name: course.giangVien,
-        email: course.emailGiangVien,
-        courses: 0,
-        students: 0,
-        gross: 0,
-        netInstructor: 0,
-      };
-      current.courses += 1;
-      current.students += course.soHocVien;
-      current.gross += estimatedGross;
-      current.netInstructor += Math.round(estimatedGross * (1 - commissionRate));
-      instructorMap.set(course.giangVien, current);
-    }
-
-    const topInstructors = Array.from(instructorMap.values()).sort(
-      (a, b) => b.gross - a.gross,
-    );
+      .sort((a, b) => b.gross - a.gross || b.courses - a.courses);
 
     return {
-      grossRevenue,
-      totalRefund,
-      netRevenue,
-      platformCommission,
-      instructorPayout,
-      paidCount: paidOrders.length,
-      byCategory,
+      unified,
       maxCategoryRevenue,
       topCourses,
       topInstructors,
@@ -166,30 +116,36 @@ export default function AdminReportsPage() {
 
   const handleExportCsv = () => {
     if (!report || !store) return;
+    const { finance, paidOrders } = report.unified;
     const rows: string[][] = [
       ["Bao cao thong ke doanh thu Udemy Admin", `Ky bao cao: ${range}`],
       [
-        "Tong doanh thu gop",
-        "Doanh thu rong",
-        "Tong hoan tien",
-        `Hoa hong nen tang (${store.settings.tyLeHoaHongNenTang}%)`,
+        "Tong tien truoc giam",
+        "Chiet khau",
+        "Doanh thu da duyet",
+        "Tong da hoan tien",
+        `Hoa hong nen tang (${finance.commissionRate}%)`,
         "Thu nhap giang vien",
+        "So don da duyet",
       ],
       [
-        String(report.grossRevenue),
-        String(report.netRevenue),
-        String(report.totalRefund),
-        String(report.platformCommission),
-        String(report.instructorPayout),
+        String(finance.grossBeforeDiscount),
+        String(finance.discountTotal),
+        String(finance.paidRevenue),
+        String(finance.refundedAmount),
+        String(finance.platformCommission),
+        String(finance.instructorPayout),
+        String(paidOrders.length),
       ],
       [],
-      ["Top Khoa Hoc", "Giang vien", "Danh muc", "Hoc vien", "Doanh thu uoc tinh"],
-      ...report.topCourses.map((c) => [
-        c.tenKhoaHoc,
-        c.giangVien,
-        c.danhMuc,
-        String(c.soHocVien),
-        String(c.estimatedRevenue),
+      ["Khoa hoc", "Giang vien", "Danh muc", "Luot ghi danh", "Doanh thu", "Hoa hong nen tang"],
+      ...report.topCourses.map((item) => [
+        item.course.tenKhoaHoc,
+        item.course.giangVien,
+        item.course.danhMuc,
+        String(item.paidEnrollments),
+        String(item.paidRevenue),
+        String(item.platformShare),
       ]),
     ];
     downloadCsvFile(`bao-cao-thong-ke-${range}.csv`, rows);
@@ -198,11 +154,15 @@ export default function AdminReportsPage() {
   if (error) return <Alert severity="error">{error}</Alert>;
   if (!store || !report) return null;
 
+  const { unified, maxCategoryRevenue, topCourses, topInstructors } = report;
+  const { finance, paidOrders, pendingOrders, userBreakdown, categoryMetrics } =
+    unified;
+
   return (
     <Box>
       <AdminPageHeader
         title="Báo cáo thống kê"
-        subtitle="Tổng hợp doanh thu, hoa hồng nền tảng, thu nhập giảng viên và hoạt động học tập."
+        subtitle="Thống kê chính xác doanh thu thực thu, hoa hồng nền tảng và thu nhập giảng viên từ đơn hàng đã duyệt."
         action={
           <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
             <TextField
@@ -213,9 +173,9 @@ export default function AdminReportsPage() {
               onChange={(e) => setRange(e.target.value as ReportRange)}
               sx={{ minWidth: 180, bgcolor: "#fff" }}
             >
-              <MenuItem value="30days">30 ngày gần nhất</MenuItem>
-              <MenuItem value="6months">6 tháng gần nhất</MenuItem>
               <MenuItem value="all">Toàn thời gian</MenuItem>
+              <MenuItem value="30days">30 ngày gần nhất</MenuItem>
+              <MenuItem value="7days">7 ngày gần nhất</MenuItem>
             </TextField>
             <Button
               variant="contained"
@@ -247,30 +207,30 @@ export default function AdminReportsPage() {
         }}
       >
         <AdminStatCard
-          label="Doanh thu gộp"
-          value={formatVnd(report.grossRevenue)}
-          hint={`Hoàn trả: ${formatVnd(report.totalRefund)}`}
+          label="Giá trị gốc đơn đã duyệt"
+          value={formatVnd(finance.grossBeforeDiscount)}
+          hint={`Giảm giá mã: -${formatVnd(finance.discountTotal)} · Hoàn tiền: ${formatVnd(finance.refundedAmount)}`}
           icon={<GrowthIcon />}
           accentColor="#5624d0"
         />
         <AdminStatCard
-          label="Doanh thu ròng"
-          value={formatVnd(report.netRevenue)}
-          hint={`${report.paidCount} đơn hàng đã đối soát`}
+          label="Doanh thu thực thu"
+          value={formatVnd(finance.paidRevenue)}
+          hint={`${paidOrders.length} đơn đã duyệt · ${pendingOrders.length} đơn chờ duyệt`}
           icon={<NetRevenueIcon />}
           accentColor="#0f766e"
         />
         <AdminStatCard
-          label={`Hoa hồng nền tảng (${store.settings.tyLeHoaHongNenTang}%)`}
-          value={formatVnd(report.platformCommission)}
-          hint={`Giảng viên nhận: ${formatVnd(report.instructorPayout)}`}
+          label={`Hoa hồng nền tảng (${finance.commissionRate}%)`}
+          value={formatVnd(finance.platformCommission)}
+          hint={`Thu nhập giảng viên (${100 - finance.commissionRate}%): ${formatVnd(finance.instructorPayout)}`}
           icon={<CommissionIcon />}
           accentColor="#b45309"
         />
         <AdminStatCard
-          label="Tỷ lệ hoàn thành & Hoạt động"
-          value={`${store.users.filter((u) => u.trangThai === "HoatDong").length}/${store.users.length}`}
-          hint={`${store.coupons.filter((c) => c.dangHoatDong).length} mã giảm giá đang chạy`}
+          label="Người dùng hoạt động"
+          value={`${userBreakdown.active}/${userBreakdown.total}`}
+          hint={`${userBreakdown.hocVien} học viên · ${userBreakdown.giangVien} giảng viên · ${userBreakdown.admin} admin`}
           icon={<ActiveUsersIcon />}
           accentColor="#1d4ed8"
         />
@@ -294,19 +254,20 @@ export default function AdminReportsPage() {
           }}
         >
           <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 0.5 }}>
-            Doanh thu theo danh mục
+            Doanh thu thực thu theo danh mục
           </Typography>
           <Typography variant="caption" color="text.secondary">
-            Quy đổi theo quy mô học viên và giá bán thực tế
+            Tính trực tiếp từ các đơn hàng đã duyệt (tổng khớp {formatVnd(finance.paidRevenue)})
           </Typography>
 
           <Stack spacing={2} sx={{ mt: 2.5 }}>
-            {report.byCategory.map((item) => {
-              const pct = Math.round(
-                (item.revenue / report.maxCategoryRevenue) * 100,
-              );
+            {categoryMetrics.map((item) => {
+              const pct =
+                item.paidRevenue > 0
+                  ? Math.round((item.paidRevenue / maxCategoryRevenue) * 100)
+                  : 0;
               return (
-                <Box key={item.category}>
+                <Box key={item.id}>
                   <Stack
                     direction="row"
                     sx={{
@@ -316,10 +277,10 @@ export default function AdminReportsPage() {
                     }}
                   >
                     <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                      {item.category}
+                      {item.name}
                     </Typography>
                     <Typography variant="body2" sx={{ fontWeight: 700 }}>
-                      {formatVnd(item.revenue)}
+                      {formatVnd(item.paidRevenue)}
                     </Typography>
                   </Stack>
                   <LinearProgress
@@ -336,7 +297,7 @@ export default function AdminReportsPage() {
                     }}
                   />
                   <Typography variant="caption" color="text.secondary">
-                    {item.courses} khóa học • {item.students.toLocaleString("vi-VN")} lượt ghi danh
+                    {item.coursesCount} khóa học · {item.enrollmentsCount} lượt ghi danh
                   </Typography>
                 </Box>
               );
@@ -363,16 +324,17 @@ export default function AdminReportsPage() {
               <TableHead sx={{ bgcolor: "#f8f9fb" }}>
                 <TableRow>
                   <TableCell sx={{ fontWeight: 700 }}>Giảng viên</TableCell>
-                  <TableCell sx={{ fontWeight: 700 }}>Khóa học</TableCell>
-                  <TableCell sx={{ fontWeight: 700 }}>Doanh thu</TableCell>
-                  <TableCell sx={{ fontWeight: 700 }}>
-                    Thực nhận ({100 - store.settings.tyLeHoaHongNenTang}%)
+                  <TableCell align="right" sx={{ fontWeight: 700 }}>Khóa học</TableCell>
+                  <TableCell align="right" sx={{ fontWeight: 700 }}>Ghi danh</TableCell>
+                  <TableCell align="right" sx={{ fontWeight: 700 }}>Doanh thu</TableCell>
+                  <TableCell align="right" sx={{ fontWeight: 700 }}>
+                    Thực nhận ({100 - finance.commissionRate}%)
                   </TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
-                {report.topInstructors.map((inst) => (
-                  <TableRow key={inst.name} hover>
+                {topInstructors.map((inst) => (
+                  <TableRow key={inst.email} hover>
                     <TableCell>
                       <Typography variant="body2" sx={{ fontWeight: 600 }}>
                         {inst.name}
@@ -381,11 +343,12 @@ export default function AdminReportsPage() {
                         {inst.email}
                       </Typography>
                     </TableCell>
-                    <TableCell>{inst.courses}</TableCell>
-                    <TableCell sx={{ fontWeight: 600 }}>
+                    <TableCell align="right">{inst.courses}</TableCell>
+                    <TableCell align="right">{inst.enrollments}</TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 600 }}>
                       {formatVnd(inst.gross)}
                     </TableCell>
-                    <TableCell sx={{ fontWeight: 700, color: "#0f766e" }}>
+                    <TableCell align="right" sx={{ fontWeight: 700, color: "#0f766e" }}>
                       {formatVnd(inst.netInstructor)}
                     </TableCell>
                   </TableRow>
@@ -407,7 +370,7 @@ export default function AdminReportsPage() {
       >
         <Box sx={{ px: 3, py: 2, borderBottom: "1px solid #e4e7ec" }}>
           <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
-            Top khóa học đóng góp doanh thu cao nhất
+            Doanh thu theo từng khóa học đã duyệt ({topCourses.length})
           </Typography>
         </Box>
         <TableContainer>
@@ -416,33 +379,31 @@ export default function AdminReportsPage() {
               <TableRow>
                 <TableCell sx={{ fontWeight: 700 }}>Khóa học</TableCell>
                 <TableCell sx={{ fontWeight: 700 }}>Danh mục</TableCell>
-                <TableCell sx={{ fontWeight: 700 }}>Học viên</TableCell>
-                <TableCell sx={{ fontWeight: 700 }}>Doanh thu quy đổi</TableCell>
-                <TableCell sx={{ fontWeight: 700 }}>Hoa hồng nền tảng</TableCell>
+                <TableCell align="right" sx={{ fontWeight: 700 }}>Ghi danh thực tế</TableCell>
+                <TableCell align="right" sx={{ fontWeight: 700 }}>Doanh thu</TableCell>
+                <TableCell align="right" sx={{ fontWeight: 700 }}>Hoa hồng nền tảng</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
-              {report.topCourses.map((course) => (
-                <TableRow key={course.id} hover>
+              {topCourses.map((item) => (
+                <TableRow key={item.course.id} hover>
                   <TableCell>
                     <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                      {course.tenKhoaHoc}
+                      {item.course.tenKhoaHoc}
                     </Typography>
                     <Typography variant="caption" color="text.secondary">
-                      GV: {course.giangVien}
+                      GV: {item.course.giangVien}
                     </Typography>
                   </TableCell>
                   <TableCell>
-                    <Chip label={course.danhMuc} size="small" />
+                    <Chip label={item.course.danhMuc} size="small" />
                   </TableCell>
-                  <TableCell>
-                    {course.soHocVien.toLocaleString("vi-VN")}
+                  <TableCell align="right">{item.paidEnrollments}</TableCell>
+                  <TableCell align="right" sx={{ fontWeight: 700 }}>
+                    {formatVnd(item.paidRevenue)}
                   </TableCell>
-                  <TableCell sx={{ fontWeight: 700 }}>
-                    {formatVnd(course.estimatedRevenue)}
-                  </TableCell>
-                  <TableCell sx={{ fontWeight: 700, color: "#5624d0" }}>
-                    {formatVnd(course.platformShare)}
+                  <TableCell align="right" sx={{ fontWeight: 700, color: "#5624d0" }}>
+                    {formatVnd(item.platformShare)}
                   </TableCell>
                 </TableRow>
               ))}

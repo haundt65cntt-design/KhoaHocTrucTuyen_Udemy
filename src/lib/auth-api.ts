@@ -208,6 +208,63 @@ export async function getAdminDashboard(): Promise<string> {
   return body.message;
 }
 
+export type BackendUserRecord = {
+  maNguoiDung: number;
+  hoTen: string;
+  email: string;
+  anhDaiDien: string | null;
+  trangThai: "HoatDong" | "NgungHoatDong" | "BiKhoa";
+  vaiTro: "HocVien" | "GiangVien" | "Admin";
+};
+
+function isBackendUserRecord(value: unknown): value is BackendUserRecord {
+  return (
+    isRecord(value) &&
+    typeof value.maNguoiDung === "number" &&
+    typeof value.hoTen === "string" &&
+    typeof value.email === "string" &&
+    typeof value.vaiTro === "string" &&
+    typeof value.trangThai === "string"
+  );
+}
+
+export async function fetchBackendUsers(): Promise<BackendUserRecord[]> {
+  const token = readAccessToken();
+  if (!token) {
+    return [];
+  }
+
+  const allItems: BackendUserRecord[] = [];
+  let page = 1;
+  let totalPages = 1;
+
+  while (page <= totalPages && page <= 10) {
+    const body = await requestApi(`/users?page=${page}&limit=100`, {
+      method: "GET",
+      token,
+    });
+    if (!isRecord(body) || !Array.isArray(body.items)) {
+      break;
+    }
+    for (const item of body.items) {
+      if (isBackendUserRecord(item)) {
+        allItems.push(item);
+      }
+    }
+    if (
+      isRecord(body.pagination) &&
+      typeof body.pagination.totalPages === "number"
+    ) {
+      totalPages = body.pagination.totalPages;
+    } else {
+      break;
+    }
+    page += 1;
+  }
+
+  return allItems;
+}
+
 export async function logoutAuthRequest(): Promise<void> {
   const token = readAccessToken();
   if (!token) {

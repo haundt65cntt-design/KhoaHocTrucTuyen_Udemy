@@ -25,7 +25,7 @@
 
 .brand {
   color: #1c1d1f;
-  font-size: 28px;
+  font-size: 26px;
   font-weight: 800;
   letter-spacing: -0.6px;
 }
@@ -36,7 +36,7 @@
 
 .cancelLink {
   color: #5624d0;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 700;
 }
 
@@ -67,7 +67,7 @@
 
 .pageTitle {
   font-family: Georgia, "Times New Roman", serif;
-  font-size: 38px;
+  font-size: 32px;
   font-weight: 700;
   line-height: 1.2;
   color: #1c1d1f;
@@ -78,7 +78,7 @@
 }
 
 .sectionTitle {
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 700;
   color: #1c1d1f;
 }
@@ -95,7 +95,7 @@
   align-items: center;
   gap: 5px;
   color: #6a6f73;
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .secureLabel :global(.MuiSvgIcon-root) {
@@ -110,13 +110,9 @@
 .fieldBlock label {
   display: block;
   margin-bottom: 6px;
-  font-size: 15px;
+  font-size: 13px;
   font-weight: 700;
   color: #1c1d1f;
-}
-
-.countrySelectWrap {
-  position: relative;
 }
 
 .countrySelect {
@@ -127,18 +123,18 @@
   border-radius: 4px;
   background: #fff;
   color: #1c1d1f;
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 500;
 }
 
 .taxNote {
   margin-top: 10px;
   color: #6a6f73;
-  font-size: 13px;
+  font-size: 11px;
   line-height: 1.5;
 }
 
-.paymentAccordion {
+.cardPanel {
   margin-top: 14px;
   border: 1px solid #d1d7dc;
   border-radius: 4px;
@@ -146,34 +142,60 @@
   background: #fff;
 }
 
-.paymentOption + .paymentOption {
-  border-top: 1px solid #d1d7dc;
-}
-
-.paymentHeader {
+.cardPanelHeader {
   width: 100%;
-  min-height: 52px;
+  min-height: 50px;
   padding: 12px 16px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   border: 0;
+  border-bottom: 1px solid #d1d7dc;
   background: #f7f9fa;
-  color: #1c1d1f;
   text-align: left;
   cursor: pointer;
 }
 
-.paymentOption[data-active="true"] .paymentHeader {
-  background: #f2f4f7;
+.paymentDivider {
+  border-top: 1px solid #d1d7dc;
 }
 
-.paymentHeaderLeft {
+.vnpayBadge {
+  padding: 2px 7px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #005baa 55%, #ed1c24 55%);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+}
+
+.vnpaySubTag {
+  padding: 2px 7px;
+  border: 1px solid #d1d7dc;
+  border-radius: 3px;
+  background: #fff;
+  color: #005baa;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.vnpayHintBox {
+  padding: 12px 14px;
+  border: 1px solid #dbeafe;
+  border-radius: 4px;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.cardHeaderLeft {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-width: 0;
 }
 
 .radioCircle {
@@ -194,160 +216,167 @@
   background: #1c1d1f;
 }
 
-.gatewayMark {
-  padding: 3px 8px;
-  border-radius: 4px;
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: 0.3px;
-  color: #fff;
-  flex-shrink: 0;
-}
-
-.markMomo {
-  background: #a50064;
-}
-
-.markZalo {
-  background: #0068ff;
-}
-
-.markBank {
-  background: #1d4ed8;
-}
-
-.paymentName {
-  font-size: 16px;
-  font-weight: 700;
-}
-
-.bankTagList {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.bankTag {
-  padding: 2px 6px;
-  border: 1px solid #d1d7dc;
-  border-radius: 3px;
-  background: #fff;
-  color: #3b3d3f;
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.paymentBody {
-  padding: 18px 20px;
-  border-top: 1px solid #d1d7dc;
-  background: #fff;
-}
-
-.paymentGrid {
-  display: grid;
-  grid-template-columns: 148px minmax(0, 1fr);
-  gap: 20px;
-  align-items: start;
-}
-
-.qrCard {
-  padding: 10px;
-  border: 1px solid #d1d7dc;
-  border-radius: 6px;
-  background: #fff;
-  text-align: center;
-}
-
-.qrCard span {
-  margin-top: 6px;
-  display: block;
-  font-size: 11px;
-  font-weight: 700;
-  color: #475467;
-}
-
-.paymentDetails {
-  display: grid;
-  gap: 12px;
-}
-
-.paymentHint {
-  color: #3b3d3f;
-  font-size: 15px;
-  line-height: 1.5;
-}
-
-.transferBox {
-  padding: 12px 14px;
-  border: 1px solid #e4e7ec;
-  border-radius: 4px;
-  background: #f8f9fb;
-  display: grid;
-  gap: 8px;
-}
-
-.transferRow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  font-size: 14px;
-}
-
-.transferRow span {
-  color: #6a6f73;
-}
-
-.transferValueWrap {
+.cardMethodTitle {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  font-size: 14px;
   font-weight: 700;
   color: #1c1d1f;
 }
 
-.copyButton {
-  padding: 2px 8px;
+.cardBrandRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.cardBrandBadge {
+  min-width: 36px;
+  height: 22px;
+  padding: 0 5px;
+  display: inline-grid;
+  place-items: center;
   border: 1px solid #d1d7dc;
   border-radius: 3px;
   background: #fff;
-  color: #5624d0;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+}
+
+.brandVisa {
+  color: #1a1f71;
+}
+
+.brandMc {
+  color: #eb001b;
+}
+
+.brandAmex {
+  background: #2e77bc;
+  border-color: #2e77bc;
+  color: #fff;
+}
+
+.brandJcb {
+  color: #0f766e;
+}
+
+.brandDiscover {
+  color: #c2410c;
+}
+
+.cardPanelBody {
+  padding: 20px;
+  display: grid;
+  gap: 14px;
+  background: #fff;
+}
+
+.stripeNotice {
+  padding: 10px 12px;
+  border: 1px solid #fde68a;
+  border-radius: 4px;
+  background: #fffbeb;
+  color: #92400e;
   font-size: 12px;
-  font-weight: 700;
-  cursor: pointer;
+  line-height: 1.5;
 }
 
-.copyButton:hover {
-  background: #f3f0ff;
+.stripeNotice code {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: rgba(146, 64, 14, 0.1);
+  font-size: 11px;
 }
 
-.inputGrid {
+.stripeLiveBadge {
+  padding: 8px 12px;
+  border: 1px solid #bbf7d0;
+  border-radius: 4px;
+  background: #f0fdf4;
+  color: #166534;
+  font-size: 12px;
+  line-height: 1.45;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cardField {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: 6px;
 }
 
-.inputField {
-  display: grid;
-  gap: 5px;
+.cardFieldLabelRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
-.inputField label {
+.cardField label {
   font-size: 13px;
   font-weight: 700;
   color: #1c1d1f;
 }
 
-.inputField input,
-.inputField select {
+.fillTestCardBtn {
+  padding: 2px 8px;
+  border: 1px solid #0f766e;
+  border-radius: 3px;
+  background: #ecfdf5;
+  color: #065f46;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.fillTestCardBtn:hover {
+  background: #d1fae5;
+}
+
+.stripeElementBox {
+  min-height: 44px;
+  padding: 11px 12px;
+  border: 1px solid #6a6f73;
+  border-radius: 4px;
+  background: #fff;
+}
+
+.cardInput {
   width: 100%;
-  min-height: 40px;
-  padding: 0 10px;
+  min-height: 44px;
+  padding: 0 12px;
   border: 1px solid #6a6f73;
   border-radius: 4px;
   background: #fff;
   color: #1c1d1f;
   font-size: 14px;
+}
+
+.cardInputRow {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.saveCardCheckbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #2d2f31;
+  cursor: pointer;
+}
+
+.saveCardCheckbox input {
+  width: 16px;
+  height: 16px;
+  accent-color: #5624d0;
 }
 
 .orderItems {
@@ -385,7 +414,7 @@
 
 .courseMeta strong {
   display: block;
-  font-size: 16px;
+  font-size: 14px;
   color: #1c1d1f;
   line-height: 1.35;
 }
@@ -393,7 +422,7 @@
 .courseMeta span {
   display: block;
   margin-top: 2px;
-  font-size: 13px;
+  font-size: 12px;
   color: #6a6f73;
 }
 
@@ -404,13 +433,13 @@
 
 .orderItemPrice strong {
   display: block;
-  font-size: 15px;
+  font-size: 14px;
   color: #1c1d1f;
 }
 
 .orderItemPrice del {
   display: block;
-  font-size: 13px;
+  font-size: 12px;
   color: #6a6f73;
 }
 
@@ -425,7 +454,7 @@
 }
 
 .summaryTitle {
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 700;
   color: #1c1d1f;
   margin-bottom: 16px;
@@ -436,7 +465,7 @@
   display: flex;
   justify-content: space-between;
   gap: 12px;
-  font-size: 15px;
+  font-size: 14px;
   color: #2d2f31;
 }
 
@@ -451,7 +480,7 @@
   display: flex;
   justify-content: space-between;
   gap: 12px;
-  font-size: 19px;
+  font-size: 17px;
   font-weight: 800;
   color: #1c1d1f;
 }
@@ -463,7 +492,7 @@
 .couponBlock label {
   display: block;
   margin-bottom: 6px;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 700;
   color: #1c1d1f;
 }
@@ -481,7 +510,7 @@
   border: 1px solid #6a6f73;
   border-radius: 4px;
   background: #fff;
-  font-size: 14px;
+  font-size: 13px;
 }
 
 .couponRow button {
@@ -490,7 +519,7 @@
   border-radius: 4px;
   background: #fff;
   color: #5624d0;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 700;
   cursor: pointer;
 }
@@ -502,7 +531,7 @@
 .legalNote {
   margin-top: 14px;
   color: #6a6f73;
-  font-size: 12px;
+  font-size: 11px;
   line-height: 1.5;
 }
 
@@ -525,7 +554,7 @@
   border-radius: 4px;
   background: #6d28d2;
   color: #fff;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 700;
   text-align: center;
   cursor: pointer;
@@ -554,17 +583,6 @@
   margin-bottom: 4px;
   color: #1c1d1f;
   font-size: 13px;
-}
-
-.approvalNote {
-  margin-top: 12px;
-  padding: 10px 12px;
-  border: 1px solid #d1d7dc;
-  border-radius: 4px;
-  background: #fff;
-  color: #475467;
-  font-size: 12px;
-  line-height: 1.5;
 }
 
 .success {
@@ -638,12 +656,7 @@
     width: calc(100% - 32px);
   }
 
-  .paymentGrid,
-  .inputGrid {
+  .cardInputRow {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .qrCard {
-    max-width: 160px;
   }
 }

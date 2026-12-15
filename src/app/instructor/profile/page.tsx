@@ -20,6 +20,8 @@ import {
   CloudUpload as CloudUploadIcon,
   Add as AddIcon,
 } from "@mui/icons-material";
+import { ensureUserInAdminStore } from "../../../lib/admin-store";
+import { useAuthSession } from "../../../lib/use-auth-session";
 
 const defaultProfile = {
   fullName: "Đoàn Anh Thái",
@@ -35,6 +37,7 @@ const defaultProfile = {
 };
 
 export default function InstructorProfilePage() {
+  const auth = useAuthSession();
   const [profile, setProfile] = useState(defaultProfile);
   const [skillInput, setSkillInput] = useState(""); // State lưu giá trị ô nhập kỹ năng mới
 
@@ -96,7 +99,13 @@ export default function InstructorProfilePage() {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     localStorage.setItem("instructor_profile", JSON.stringify(profile));
-    alert("Đã lưu thay đổi hồ sơ thành công!");
+    ensureUserInAdminStore({
+      hoTen: profile.fullName,
+      email: auth.user?.email || "instructor@udemy-demo.vn",
+      vaiTro: "GiangVien",
+      gioiThieu: profile.bio,
+    });
+    alert("Đã lưu thay đổi hồ sơ thành công và đồng bộ với quản trị viên!");
   };
 
   return (

@@ -1,6 +1,7 @@
 import { courses as catalogCourses } from "./course-catalog";
 import { translate } from "../i18n/messages";
 import type {
+  AdminCourseRecord,
   AdminCourseStatus,
   AdminOrderRecord,
   AdminOrderStatus,
@@ -8,6 +9,8 @@ import type {
   AdminRefundStatus,
   AdminReviewRecord,
   AdminReviewStatus,
+  AdminStore,
+  AdminUserRecord,
   AdminUserRole,
   AdminUserStatus,
 } from "./admin-store";
@@ -52,6 +55,7 @@ export const COURSE_STATUS_META: Record<
 };
 
 export const PAYMENT_GATEWAY_LABELS: Record<AdminPaymentGateway, string> = {
+  STRIPE: "Thẻ (Stripe)",
   MOMO: "Ví MoMo",
   ZALOPAY: "Ví ZaloPay",
   BANK: "Chuyển khoản Ngân hàng",
@@ -161,7 +165,7 @@ export function mergeOrdersWithStudentStore(
             ? "DaHuy"
             : "DaThanhToan";
 
-      const gateway: AdminPaymentGateway = order.paymentMethod ?? "MOMO";
+      const gateway: AdminPaymentGateway = order.paymentMethod ?? "STRIPE";
 
       return {
         id: order.id,
@@ -220,6 +224,293 @@ export function mergeReviewsWithStudentStore(
   return [...studentReviews, ...adminReviews].sort(
     (a, b) => Date.parse(b.ngayTao) - Date.parse(a.ngayTao),
   );
+}
+
+export type ComputedUserActivity = {
+  user: AdminUserRecord;
+  courseCount: number;
+  totalAmount: number;
+  orderCount: number;
+};
+
+export type ComputedCourseMetric = {
+  course: AdminCourseRecord;
+  paidEnrollments: number;
+  paidRevenue: number;
+  platformShare: number;
+  instructorShare: number;
+  averageRating: number;
+  reviewCount: number;
+};
+
+export type ComputedCategoryMetric = {
+  id: number;
+  name: string;
+  slug: string;
+  coursesCount: number;
+  enrollmentsCount: number;
+  paidRevenue: number;
+  courseSharePercent: number;
+};
+
+export type UnifiedPlatformMetrics = {
+  allOrders: AdminOrderRecord[];
+  allReviews: AdminReviewRecord[];
+  paidOrders: AdminOrderRecord[];
+  pendingOrders: AdminOrderRecord[];
+  refundedOrders: AdminOrderRecord[];
+  cancelledOrders: AdminOrderRecord[];
+  userBreakdown: {
+    total: number;
+    hocVien: number;
+    giangVien: number;
+    admin: number;
+    active: number;
+    locked: number;
+    inactive: number;
+  };
+  courseBreakdown: {
+    total: number;
+    approved: number;
+    pending: number;
+    rejected: number;
+    draftOrDisabled: number;
+  };
+  finance: {
+    grossBeforeDiscount: number;
+    discountTotal: number;
+    paidRevenue: number;
+    pendingRevenue: number;
+    refundedAmount: number;
+    commissionRate: number;
+    platformCommission: number;
+    instructorPayout: number;
+  };
+  pendingQueue: {
+    pendingOrders: number;
+    pendingCourses: number;
+    pendingRefunds: number;
+    hiddenReviews: number;
+    visibleReviews: number;
+    activeCoupons: number;
+    totalPendingApprovals: number;
+  };
+  userActivities: ComputedUserActivity[];
+  courseMetrics: ComputedCourseMetric[];
+  categoryMetrics: ComputedCategoryMetric[];
+};
+
+export function computeUnifiedPlatformMetrics(
+  store: AdminStore,
+  studentStore: StudentStore | null,
+  ordersSubset?: AdminOrderRecord[],
+): UnifiedPlatformMetrics {
+  const allOrders =
+    ordersSubset ?? mergeOrdersWithStudentStore(store.orders, studentStore);
+  const allReviews = mergeReviewsWithStudentStore(store.reviews, studentStore);
+
+  const paidOrders = allOrders.filter((o) => o.trangThai === "DaThanhToan");
+  const pendingOrders = allOrders.filter((o) => o.trangThai === "ChoThanhToan");
+  const refundedOrders = allOrders.filter(
+    (o) => o.trangThai === "DaHoanTien" || o.trangThai === "HoanTienMotPhan",
+  );
+  const cancelledOrders = allOrders.filter(
+    (o) => o.trangThai === "DaHuy" || o.trangThai === "HetHan",
+  );
+
+  const grossBeforeDiscount = paidOrders.reduce(
+    (sum, o) => sum + o.tongTienGoc,
+    0,
+  );
+  const discountTotal = paidOrders.reduce((sum, o) => sum + o.soTienGiam, 0);
+  const paidRevenue = paidOrders.reduce((sum, o) => sum + o.tongThanhToan, 0);
+  const pendingRevenue = pendingOrders.reduce(
+    (sum, o) => sum + o.tongThanhToan,
+    0,
+  );
+  const refundedAmount = refundedOrders.reduce(
+    (sum, o) => sum + o.tongThanhToan,
+    0,
+  );
+
+  const commissionRate = store.settings.tyLeHoaHongNenTang;
+  const platformCommission = Math.round(paidRevenue * (commissionRate / 100));
+  const instructorPayout = paidRevenue - platformCommission;
+
+  const userBreakdown = {
+    total: store.users.length,
+    hocVien: store.users.filter((u) => u.vaiTro === "HocVien").length,
+    giangVien: store.users.filter((u) => u.vaiTro === "GiangVien").length,
+    admin: store.users.filter((u) => u.vaiTro === "Admin").length,
+    active: store.users.filter((u) => u.trangThai === "HoatDong").length,
+    locked: store.users.filter((u) => u.trangThai === "BiKhoa").length,
+    inactive: store.users.filter((u) => u.trangThai === "NgungHoatDong").length,
+  };
+
+  const courseBreakdown = {
+    total: store.courses.length,
+    approved: store.courses.filter((c) => c.trangThai === "DaDuyet").length,
+    pending: store.courses.filter((c) => c.trangThai === "ChoDuyet").length,
+    rejected: store.courses.filter((c) => c.trangThai === "TuChoi").length,
+    draftOrDisabled: store.courses.filter(
+      (c) => c.trangThai === "BanNhap" || c.trangThai === "NgungBan",
+    ).length,
+  };
+
+  const pendingRefunds = store.refunds.filter(
+    (r) => r.trangThai === "ChoDuyet",
+  ).length;
+  const visibleReviews = allReviews.filter(
+    (r) => r.trangThai === "HienThi",
+  ).length;
+  const hiddenReviews = allReviews.filter((r) => r.trangThai === "An").length;
+  const activeCoupons = store.coupons.filter((c) => c.dangHoatDong).length;
+
+  const courseMetrics: ComputedCourseMetric[] = store.courses.map((course) => {
+    let paidEnrollments = 0;
+    let coursePaidRev = 0;
+    for (const order of paidOrders) {
+      for (const item of order.chiTiet) {
+        if (
+          item.courseId === course.id ||
+          item.tenKhoaHoc === course.tenKhoaHoc
+        ) {
+          paidEnrollments += 1;
+          coursePaidRev += item.thanhTien;
+        }
+      }
+    }
+    const visibleCourseReviews = allReviews.filter(
+      (r) => r.courseId === course.id && r.trangThai === "HienThi",
+    );
+    const reviewCount = visibleCourseReviews.length;
+    const averageRating =
+      reviewCount > 0
+        ? Number(
+            (
+              visibleCourseReviews.reduce((s, r) => s + r.soSao, 0) /
+              reviewCount
+            ).toFixed(2),
+          )
+        : 0;
+    const platformShare = Math.round(coursePaidRev * (commissionRate / 100));
+    return {
+      course,
+      paidEnrollments,
+      paidRevenue: coursePaidRev,
+      platformShare,
+      instructorShare: coursePaidRev - platformShare,
+      averageRating,
+      reviewCount,
+    };
+  });
+
+  const userActivities: ComputedUserActivity[] = store.users.map((user) => {
+    if (user.vaiTro === "GiangVien") {
+      const taughtCourses = courseMetrics.filter(
+        (m) =>
+          m.course.emailGiangVien.toLowerCase() === user.email.toLowerCase() ||
+          m.course.giangVien === user.hoTen,
+      );
+      const totalAmount = taughtCourses.reduce(
+        (sum, m) => sum + m.instructorShare,
+        0,
+      );
+      const totalStudents = taughtCourses.reduce(
+        (sum, m) => sum + m.paidEnrollments,
+        0,
+      );
+      return {
+        user,
+        courseCount: taughtCourses.length,
+        totalAmount,
+        orderCount: totalStudents,
+      };
+    }
+
+    if (user.vaiTro === "HocVien") {
+      const userPaidOrders = paidOrders.filter(
+        (o) => o.emailKhachHang.toLowerCase() === user.email.toLowerCase(),
+      );
+      const purchasedCourseIds = new Set<number>();
+      let totalAmount = 0;
+      for (const order of userPaidOrders) {
+        totalAmount += order.tongThanhToan;
+        for (const item of order.chiTiet) {
+          purchasedCourseIds.add(item.courseId);
+        }
+      }
+      return {
+        user,
+        courseCount: purchasedCourseIds.size,
+        totalAmount,
+        orderCount: userPaidOrders.length,
+      };
+    }
+
+    return {
+      user,
+      courseCount: 0,
+      totalAmount: 0,
+      orderCount: 0,
+    };
+  });
+
+  const totalCoursesCount = Math.max(store.courses.length, 1);
+  const categoryMetrics: ComputedCategoryMetric[] = store.categories.map(
+    (cat) => {
+      const catMetrics = courseMetrics.filter(
+        (m) => m.course.danhMuc === cat.tenDanhMuc,
+      );
+      return {
+        id: cat.id,
+        name: cat.tenDanhMuc,
+        slug: cat.duongDan,
+        coursesCount: catMetrics.length,
+        enrollmentsCount: catMetrics.reduce(
+          (sum, m) => sum + m.paidEnrollments,
+          0,
+        ),
+        paidRevenue: catMetrics.reduce((sum, m) => sum + m.paidRevenue, 0),
+        courseSharePercent: Math.round(
+          (catMetrics.length / totalCoursesCount) * 100,
+        ),
+      };
+    },
+  );
+
+  return {
+    allOrders,
+    allReviews,
+    paidOrders,
+    pendingOrders,
+    refundedOrders,
+    cancelledOrders,
+    userBreakdown,
+    courseBreakdown,
+    finance: {
+      grossBeforeDiscount,
+      discountTotal,
+      paidRevenue,
+      pendingRevenue,
+      refundedAmount,
+      commissionRate,
+      platformCommission,
+      instructorPayout,
+    },
+    pendingQueue: {
+      pendingOrders: pendingOrders.length,
+      pendingCourses: courseBreakdown.pending,
+      pendingRefunds,
+      hiddenReviews,
+      visibleReviews,
+      activeCoupons,
+      totalPendingApprovals: pendingOrders.length + pendingRefunds,
+    },
+    userActivities,
+    courseMetrics,
+    categoryMetrics,
+  };
 }
 
 export function downloadCsvFile(filename: string, rows: string[][]): void {

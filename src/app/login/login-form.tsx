@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import SocialAuthButtons from "../../components/social-auth-buttons";
 import styles from "./login.module.css";
 import { useLanguage } from "../../i18n/language-provider";
+import { ensureUserInAdminStore } from "../../lib/admin-store";
 import { AuthApiError, loginAuthRequest } from "../../lib/auth-api";
 
 type LoginStep = "email" | "password";
@@ -34,6 +35,14 @@ export default function LoginForm() {
     setIsSubmitting(true);
     try {
       const user = await loginAuthRequest(email, password);
+      ensureUserInAdminStore({
+        hoTen: user.name,
+        email: user.email,
+        vaiTro:
+          user.role === "Admin" || user.role === "GiangVien"
+            ? user.role
+            : "HocVien",
+      });
       const destination =
         user.role === "GiangVien"
           ? "/instructor/profile"

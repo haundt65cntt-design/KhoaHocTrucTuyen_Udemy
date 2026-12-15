@@ -26,7 +26,7 @@ export class PrismaService implements OnModuleDestroy {
     });
   }
 
-  get orm() {
+  get orm(): PrismaPostgresClient['orm'] {
     return this.client.orm;
   }
 

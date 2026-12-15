@@ -7,8 +7,7 @@ import styles from "./checkout.module.css";
 
 export const metadata: Metadata = {
   title: "Thanh toán | Udemy",
-  description:
-    "Thanh toán khóa học qua Ví MoMo, Ví ZaloPay hoặc Chuyển khoản Ngân hàng.",
+  description: "Thanh toán khóa học an toàn bằng thẻ qua cổng Stripe.",
 };
 
 export default function CheckoutPage() {
@@ -26,7 +25,13 @@ export default function CheckoutPage() {
       </header>
 
       <main className={styles.checkoutMain}>
-        <Suspense fallback={<p className={styles.status} role="status">Đang tải đơn hàng...</p>}>
+        <Suspense
+          fallback={
+            <p className={styles.status} role="status">
+              Đang tải đơn hàng...
+            </p>
+          }
+        >
           <CheckoutContent />
         </Suspense>
       </main>

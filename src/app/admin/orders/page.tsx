@@ -232,6 +232,7 @@ export default function AdminOrdersPage() {
             sx={{ minWidth: 180 }}
           >
             <MenuItem value="ALL">Tất cả cổng</MenuItem>
+            <MenuItem value="STRIPE">Thẻ (Stripe)</MenuItem>
             <MenuItem value="MOMO">Ví MoMo</MenuItem>
             <MenuItem value="ZALOPAY">Ví ZaloPay</MenuItem>
             <MenuItem value="BANK">Chuyển khoản Ngân hàng</MenuItem>

@@ -28,7 +28,9 @@ import {
 } from "@mui/icons-material";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { submitInstructorCourse } from "../../../../lib/admin-store";
 import { saveMedia } from "../../../../lib/media-store";
+import { useAuthSession } from "../../../../lib/use-auth-session";
 
 const categories = [
   "Phát triển/Lập trình",
@@ -66,6 +68,7 @@ interface SectionItem {
 
 export default function CreateCoursePage() {
   const router = useRouter();
+  const auth = useAuthSession();
 
   const [formData, setFormData] = useState({
     title: "",
@@ -303,6 +306,51 @@ export default function CreateCoursePage() {
         }))
       );
 
+      const totalLectures = savedSections.reduce(
+        (sum, sec) => sum + sec.lectures.length,
+        0,
+      );
+      const numericId = Number(courseId) || Date.now();
+      const promoPrice = Number(formData.price) || 0;
+      const originalPrice =
+        Number(formData.originalPrice) || promoPrice || 0;
+
+      let profileName = "";
+      try {
+        const rawProf = localStorage.getItem("instructor_profile");
+        if (rawProf) {
+          const parsedProf = JSON.parse(rawProf);
+          if (parsedProf && typeof parsedProf.fullName === "string") {
+            profileName = parsedProf.fullName;
+          }
+        }
+      } catch {
+        profileName = "";
+      }
+
+      const instructorName =
+        auth.user?.name || profileName || "Giảng viên Udemy";
+      const instructorEmail =
+        auth.user?.email || "instructor@udemy-demo.vn";
+
+      submitInstructorCourse({
+        id: numericId,
+        tenKhoaHoc: formData.title.trim(),
+        giangVien: instructorName,
+        emailGiangVien: instructorEmail,
+        danhMuc: formData.category,
+        trinhDo:
+          formData.level === "Cơ bản"
+            ? "CoBan"
+            : formData.level === "Nâng cao"
+              ? "NangCao"
+              : "TrungCap",
+        giaGoc: originalPrice,
+        giaKhuyenMai: promoPrice > 0 && promoPrice < originalPrice ? promoPrice : null,
+        moTaNgan: formData.subtitle.trim() || formData.description.trim(),
+        soBaiHoc: totalLectures,
+      });
+
       const newCourse = {
         id: courseId,
         title: formData.title.trim(),
@@ -310,9 +358,8 @@ export default function CreateCoursePage() {
         category: formData.category,
         language: formData.language,
         level: formData.level,
-        price: Number(formData.price) || 0,
-        originalPrice:
-          Number(formData.originalPrice) || Number(formData.price) || 0,
+        price: promoPrice,
+        originalPrice,
         description: formData.description,
         hasCertificate: formData.hasCertificate,
         downloadableResources: Number(formData.downloadableResources) || 0,

@@ -6,6 +6,7 @@ import SocialAuthButtons from "../../components/social-auth-buttons";
 import loginStyles from "../login/login.module.css";
 import styles from "./signup.module.css";
 import { useLanguage } from "../../i18n/language-provider";
+import { ensureUserInAdminStore } from "../../lib/admin-store";
 import { AuthApiError, registerAuthRequest } from "../../lib/auth-api";
 
 export default function SignupForm() {
@@ -51,6 +52,11 @@ export default function SignupForm() {
         name: fullName,
         email,
         password,
+      });
+      ensureUserInAdminStore({
+        hoTen: fullName,
+        email,
+        vaiTro: "HocVien",
       });
       setPassword("");
       setStage("success");

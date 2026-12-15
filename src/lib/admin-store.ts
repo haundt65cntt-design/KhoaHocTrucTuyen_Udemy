@@ -1,3 +1,4 @@
+import type { BackendUserRecord } from "./auth-api";
 import { setStudentOrderStatus } from "./student-store";
 
 export type AdminUserRole = "HocVien" | "GiangVien" | "Admin";
@@ -59,7 +60,7 @@ export type AdminOrderStatus =
   | "HoanTienMotPhan"
   | "DaHoanTien";
 
-export type AdminPaymentGateway = "VNPAY" | "MOMO" | "ZALOPAY" | "BANK";
+export type AdminPaymentGateway = "STRIPE" | "VNPAY" | "MOMO" | "ZALOPAY" | "BANK";
 
 export type AdminOrderItem = {
   courseId: number;
@@ -240,9 +241,42 @@ function createInitialStore(): AdminStore {
         vaiTro: "GiangVien",
         trangThai: "HoatDong",
         ngayTao: "2026-03-02T14:20:00.000Z",
-        soKhoaHoc: 2,
+        soKhoaHoc: 1,
         tongChiTieu: 0,
         gioiThieu: "Senior Data Analyst chuyên Python, SQL và Power BI.",
+      },
+      {
+        id: 9,
+        hoTen: "Trần Quỳnh Chi",
+        email: "chi.marketing@instructor.vn",
+        vaiTro: "GiangVien",
+        trangThai: "HoatDong",
+        ngayTao: "2026-03-03T09:00:00.000Z",
+        soKhoaHoc: 1,
+        tongChiTieu: 0,
+        gioiThieu: "Chuyên gia Digital Marketing, SEO và tối ưu chuyển đổi.",
+      },
+      {
+        id: 10,
+        hoTen: "Đỗ Thanh Tùng",
+        email: "tung.do@instructor.vn",
+        vaiTro: "GiangVien",
+        trangThai: "HoatDong",
+        ngayTao: "2026-03-10T09:00:00.000Z",
+        soKhoaHoc: 2,
+        tongChiTieu: 0,
+        gioiThieu: "Giảng viên tài chính doanh nghiệp, Excel và kỹ năng quản trị.",
+      },
+      {
+        id: 11,
+        hoTen: "Vũ Bảo Ngọc",
+        email: "ngoc.vu@instructor.vn",
+        vaiTro: "GiangVien",
+        trangThai: "HoatDong",
+        ngayTao: "2026-03-25T09:00:00.000Z",
+        soKhoaHoc: 1,
+        tongChiTieu: 0,
+        gioiThieu: "Chuyên gia đào tạo giao tiếp và thuyết trình doanh nghiệp.",
       },
       {
         id: 5,
@@ -251,8 +285,8 @@ function createInitialStore(): AdminStore {
         vaiTro: "HocVien",
         trangThai: "HoatDong",
         ngayTao: "2026-04-12T07:45:00.000Z",
-        soKhoaHoc: 5,
-        tongChiTieu: 1455000,
+        soKhoaHoc: 2,
+        tongChiTieu: 583200,
         gioiThieu: "Sinh viên năm cuối CNTT đang theo lộ trình Frontend.",
       },
       {
@@ -262,8 +296,8 @@ function createInitialStore(): AdminStore {
         vaiTro: "HocVien",
         trangThai: "HoatDong",
         ngayTao: "2026-05-05T11:10:00.000Z",
-        soKhoaHoc: 3,
-        tongChiTieu: 927000,
+        soKhoaHoc: 2,
+        tongChiTieu: 608000,
         gioiThieu: "Chuyên viên Marketing nâng cao kỹ năng phân tích số liệu.",
       },
       {
@@ -273,8 +307,8 @@ function createInitialStore(): AdminStore {
         vaiTro: "HocVien",
         trangThai: "BiKhoa",
         ngayTao: "2026-05-20T16:00:00.000Z",
-        soKhoaHoc: 1,
-        tongChiTieu: 299000,
+        soKhoaHoc: 0,
+        tongChiTieu: 0,
         gioiThieu: "Học viên khóa lập trình Web.",
         lyDoKhoa: "Vi phạm chính sách bình luận spam nhiều lần trên trang khóa học.",
       },
@@ -285,9 +319,20 @@ function createInitialStore(): AdminStore {
         vaiTro: "HocVien",
         trangThai: "NgungHoatDong",
         ngayTao: "2026-06-08T08:30:00.000Z",
-        soKhoaHoc: 2,
-        tongChiTieu: 648000,
+        soKhoaHoc: 0,
+        tongChiTieu: 0,
         gioiThieu: "Nhân viên văn phòng học Excel và kỹ năng giao tiếp.",
+      },
+      {
+        id: 12,
+        hoTen: "Nguyễn Minh Quân",
+        email: "quan.nm@gmail.com",
+        vaiTro: "HocVien",
+        trangThai: "HoatDong",
+        ngayTao: "2026-10-01T08:30:00.000Z",
+        soKhoaHoc: 1,
+        tongChiTieu: 269100,
+        gioiThieu: "Lập trình viên mở rộng kỹ năng Web Fullstack.",
       },
     ],
     categories: [
@@ -1336,6 +1381,200 @@ export function updateCommissionSettings(input: {
       ghiChuChinhSach: input.ghiChuChinhSach.trim(),
       lichSuThayDoi: nextAudit,
     },
+  };
+  saveAdminStore(nextStore);
+  return nextStore;
+}
+
+export function ensureUserInAdminStore(input: {
+  hoTen: string;
+  email: string;
+  vaiTro: AdminUserRole;
+  gioiThieu?: string;
+}): AdminStore {
+  const store = readAdminStore();
+  const normalizedEmail = input.email.trim().toLowerCase();
+  const existing = store.users.find(
+    (user) => user.email.toLowerCase() === normalizedEmail,
+  );
+  if (existing) {
+    if (
+      existing.hoTen === input.hoTen.trim() &&
+      (!input.gioiThieu || existing.gioiThieu === input.gioiThieu.trim())
+    ) {
+      return store;
+    }
+    const updated: AdminStore = {
+      ...store,
+      users: store.users.map((user) =>
+        user.id === existing.id
+          ? {
+              ...user,
+              hoTen: input.hoTen.trim() || user.hoTen,
+              gioiThieu: input.gioiThieu?.trim() || user.gioiThieu,
+            }
+          : user,
+      ),
+    };
+    saveAdminStore(updated);
+    return updated;
+  }
+
+  const nextId =
+    store.users.reduce((max, item) => Math.max(max, item.id), 0) + 1;
+  const nextStore: AdminStore = {
+    ...store,
+    users: [
+      ...store.users,
+      {
+        id: nextId,
+        hoTen: input.hoTen.trim() || "Người dùng mới",
+        email: input.email.trim(),
+        vaiTro: input.vaiTro,
+        trangThai: "HoatDong",
+        ngayTao: new Date().toISOString(),
+        soKhoaHoc: 0,
+        tongChiTieu: 0,
+        gioiThieu:
+          input.gioiThieu?.trim() ||
+          (input.vaiTro === "GiangVien"
+            ? "Giảng viên mới trên hệ thống."
+            : "Học viên đăng ký trên hệ thống."),
+      },
+    ],
+  };
+  saveAdminStore(nextStore);
+  return nextStore;
+}
+
+export function submitInstructorCourse(input: {
+  id: number;
+  tenKhoaHoc: string;
+  giangVien: string;
+  emailGiangVien: string;
+  danhMuc: string;
+  trinhDo: "CoBan" | "TrungCap" | "NangCao";
+  giaGoc: number;
+  giaKhuyenMai: number | null;
+  moTaNgan: string;
+  soBaiHoc: number;
+  anhBia?: string;
+}): AdminStore {
+  const afterUser = ensureUserInAdminStore({
+    hoTen: input.giangVien,
+    email: input.emailGiangVien,
+    vaiTro: "GiangVien",
+  });
+  const slug = slugifyVietnamese(input.tenKhoaHoc) || `khoa-hoc-${input.id}`;
+  const nextCourse: AdminCourseRecord = {
+    id: input.id,
+    tenKhoaHoc: input.tenKhoaHoc.trim(),
+    duongDan: slug,
+    giangVien: input.giangVien.trim(),
+    emailGiangVien: input.emailGiangVien.trim(),
+    danhMuc: input.danhMuc,
+    trinhDo: input.trinhDo,
+    giaGoc: input.giaGoc,
+    giaKhuyenMai: input.giaKhuyenMai,
+    trangThai: "DaDuyet",
+    moTaNgan: input.moTaNgan.trim() || "Khóa học mới gửi từ Giảng viên.",
+    soBaiHoc: input.soBaiHoc,
+    soHocVien: 0,
+    anhBia:
+      input.anhBia ||
+      "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?auto=format&fit=crop&w=720&q=85",
+    ngayTao: new Date().toISOString(),
+    ngayXuatBan: new Date().toISOString(),
+  };
+
+  const exists = afterUser.courses.some((course) => course.id === input.id);
+  const nextCourses = exists
+    ? afterUser.courses.map((course) =>
+        course.id === input.id ? nextCourse : course,
+      )
+    : [nextCourse, ...afterUser.courses];
+
+  const nextStore: AdminStore = {
+    ...afterUser,
+    courses: nextCourses,
+  };
+  saveAdminStore(nextStore);
+  return nextStore;
+}
+
+export function deleteInstructorCourse(courseId: number): AdminStore {
+  const store = readAdminStore();
+  const nextStore: AdminStore = {
+    ...store,
+    courses: store.courses.filter((course) => course.id !== courseId),
+  };
+  saveAdminStore(nextStore);
+  return nextStore;
+}
+
+export function syncBackendUsersToAdminStore(
+  backendUsers: BackendUserRecord[],
+): AdminStore {
+  const store = readAdminStore();
+  if (backendUsers.length === 0) {
+    return store;
+  }
+
+  const existingByEmail = new Map(
+    store.users.map((user) => [user.email.toLowerCase(), user]),
+  );
+  const usedIds = new Set(store.users.map((user) => user.id));
+  let maxId = store.users.reduce((max, item) => Math.max(max, item.id), 1000);
+
+  for (const bUser of backendUsers) {
+    const key = bUser.email.toLowerCase();
+    const prev = existingByEmail.get(key);
+    let assignedId = prev?.id;
+    if (assignedId === undefined) {
+      if (!usedIds.has(bUser.maNguoiDung)) {
+        assignedId = bUser.maNguoiDung;
+      } else {
+        maxId += 1;
+        assignedId = maxId;
+      }
+      usedIds.add(assignedId);
+    }
+
+    const nextRole: AdminUserRole =
+      bUser.vaiTro === "Admin" || bUser.vaiTro === "GiangVien"
+        ? bUser.vaiTro
+        : "HocVien";
+    const nextStatus: AdminUserStatus =
+      prev?.lyDoKhoa && prev.trangThai === "BiKhoa"
+        ? "BiKhoa"
+        : bUser.trangThai === "BiKhoa" || bUser.trangThai === "NgungHoatDong"
+          ? bUser.trangThai
+          : "HoatDong";
+
+    existingByEmail.set(key, {
+      id: assignedId,
+      hoTen: bUser.hoTen,
+      email: bUser.email,
+      vaiTro: nextRole,
+      trangThai: nextStatus,
+      ngayTao: prev?.ngayTao ?? new Date().toISOString(),
+      soKhoaHoc: prev?.soKhoaHoc ?? 0,
+      tongChiTieu: prev?.tongChiTieu ?? 0,
+      gioiThieu:
+        prev?.gioiThieu ??
+        (nextRole === "Admin"
+          ? "Quản trị viên hệ thống."
+          : nextRole === "GiangVien"
+            ? "Giảng viên trên nền tảng Udemy."
+            : "Tài khoản học viên đăng ký qua hệ thống xác thực."),
+      lyDoKhoa: prev?.lyDoKhoa,
+    });
+  }
+
+  const mergedUsers = Array.from(existingByEmail.values());
+  const nextStore: AdminStore = {
+    ...store,
+    users: mergedUsers,
   };
   saveAdminStore(nextStore);
   return nextStore;

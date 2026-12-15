@@ -1,9 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
-  cacheComponents: true,
-  partialPrefetching: true,
+  /* Admin and the rest of the app use client-side session stores; */
+  /* Cache Components would prerender segment UI that is not available statically. */
+  cacheComponents: false,
 };
 
 export default nextConfig;

@@ -1,5 +1,10 @@
 export type StudentOrderStatus = "pending" | "approved" | "rejected";
-export type StudentPaymentMethod = "MOMO" | "ZALOPAY" | "BANK";
+export type StudentPaymentMethod =
+  | "STRIPE"
+  | "VNPAY"
+  | "MOMO"
+  | "ZALOPAY"
+  | "BANK";
 
 export type StudentOrder = {
   id: string;
@@ -106,6 +111,8 @@ function isOrder(value: unknown): value is StudentOrder {
     (value.buyerName === undefined || typeof value.buyerName === "string") &&
     (value.buyerEmail === undefined || typeof value.buyerEmail === "string") &&
     (value.paymentMethod === undefined ||
+      value.paymentMethod === "STRIPE" ||
+      value.paymentMethod === "VNPAY" ||
       value.paymentMethod === "MOMO" ||
       value.paymentMethod === "ZALOPAY" ||
       value.paymentMethod === "BANK") &&
@@ -308,6 +315,7 @@ export function placeDemoOrder(input: {
   paymentMethod?: StudentPaymentMethod;
   paymentRef?: string;
   billingCountry?: string;
+  status?: StudentOrderStatus;
 }): StudentStore {
   const store = readStudentStore();
   const selectedCourseIds = input.courseIds
@@ -335,10 +343,10 @@ export function placeDemoOrder(input: {
     total: input.total,
     couponCode: input.couponCode,
     createdAt,
-    status: "pending",
+    status: input.status ?? "pending",
     buyerName: input.buyerName,
     buyerEmail: input.buyerEmail,
-    paymentMethod: input.paymentMethod ?? "MOMO",
+    paymentMethod: input.paymentMethod ?? "STRIPE",
     paymentRef: input.paymentRef,
     billingCountry: input.billingCountry ?? "Việt Nam",
   };
@@ -369,6 +377,7 @@ export function placeDemoOrder(input: {
 export function setStudentOrderStatus(
   orderId: string,
   status: StudentOrderStatus,
+  paymentRef?: string,
 ): StudentStore | null {
   if (typeof window === "undefined") {
     return null;
@@ -381,7 +390,13 @@ export function setStudentOrderStatus(
   const nextStore: StudentStore = {
     ...store,
     orders: store.orders.map((order) =>
-      order.id === orderId ? { ...order, status } : order,
+      order.id === orderId
+        ? {
+            ...order,
+            status,
+            ...(paymentRef ? { paymentRef } : {}),
+          }
+        : order,
     ),
   };
   saveStudentStore(nextStore);
