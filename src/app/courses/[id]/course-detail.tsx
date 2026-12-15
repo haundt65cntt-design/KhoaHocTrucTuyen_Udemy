@@ -2,9 +2,14 @@
 
 import { type FormEvent, useState } from "react";
 import CheckCircleOutlineRoundedIcon from "@mui/icons-material/CheckCircleOutlineRounded";
+import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
+import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
+import PlayCircleFilledWhiteOutlinedIcon from "@mui/icons-material/PlayCircleFilledWhiteOutlined";
 import StarRoundedIcon from "@mui/icons-material/StarRounded";
+import { Dialog, DialogContent, DialogTitle, IconButton } from "@mui/material";
 import Link from "next/link";
 import AccountHeaderActions from "../../../components/account-header-actions";
+import HlsVideoPlayer from "../../../components/hls-video-player";
 import SiteFooter from "../../../components/site-footer";
 import { useLanguage } from "../../../i18n/language-provider";
 import {
@@ -21,18 +26,22 @@ import {
 import { useAdminStore } from "../../../lib/use-admin-store";
 import { useAuthSession } from "../../../lib/use-auth-session";
 import { useStudentStore } from "../../../lib/use-student-store";
+import { resolvePlaybackManifestUrl } from "../../../services/vod-api";
 import styles from "./course-detail.module.css";
 
 type CourseDetailProps = {
   course: Course;
   details: CourseDetails;
+  resolvedMedia?: Record<string, string>;
 };
 
 export default function CourseDetail({
   course,
   details,
+  resolvedMedia = {},
 }: CourseDetailProps) {
   const { t } = useLanguage();
+  const courseTitle = course.customTitle ?? t(course.titleKey);
   const auth = useAuthSession();
   const { store: adminStore } = useAdminStore();
   const { store, error: loadError } = useStudentStore();
@@ -40,10 +49,17 @@ export default function CourseDetail({
   const [message, setMessage] = useState("");
   const [rating, setRating] = useState(5);
   const [reviewComment, setReviewComment] = useState("");
+  const [previewLesson, setPreviewLesson] = useState<{
+    title: string;
+    videoSource: string;
+  } | null>(null);
   const lessonCount = details.curriculum.reduce(
     (total, section) => total + section.lessons.length,
     0,
   );
+  const courseImage = course.image.startsWith("media:")
+    ? resolvedMedia[course.image] ?? ""
+    : course.image;
   const rawReview = store?.reviews.find((item) => item.courseId === course.id);
   const adminModeration = rawReview
     ? adminStore?.reviews.find((item) => item.id === rawReview.id)
@@ -136,8 +152,7 @@ export default function CourseDetail({
           <p className={styles.category}>
             {t(categoryMessages[course.category])}
           </p>
-          <h1>{t(course.titleKey)}</h1>
-          <p className={styles.description}>{details.description}</p>
+          <h1>{courseTitle}</h1>
           <div className={styles.rating}>
             <strong>{course.rating}</strong>
             <span
@@ -194,9 +209,78 @@ export default function CourseDetail({
                       </span>
                     </summary>
                     <ul>
-                      {section.lessons.map((lesson) => (
-                        <li key={lesson}>{lesson}</li>
-                      ))}
+                      {section.lessonItems?.length
+                        ? section.lessonItems.map((lesson, lessonIndex) => {
+                            const canWatchVideo = Boolean(
+                              lesson.isPreview || isPurchased,
+                            );
+                            const videoSource = canWatchVideo
+                              ? lesson.videoUrl?.startsWith("media:")
+                                ? resolvedMedia[lesson.videoUrl]
+                                : lesson.videoUrl?.startsWith("/")
+                                  ? resolvePlaybackManifestUrl(lesson.videoUrl)
+                                  : lesson.videoUrl?.startsWith("http://") ||
+                                      lesson.videoUrl?.startsWith("https://")
+                                    ? lesson.videoUrl
+                                    : undefined
+                              : undefined;
+
+                            return (
+                              <li
+                                className={styles.curriculumLesson}
+                                key={lesson.id ?? `${lesson.title}-${lessonIndex}`}
+                              >
+                                <span className={styles.lessonTitle}>
+                                  {lesson.title}
+                                </span>
+                                <div className={styles.lessonActions}>
+                                  {lesson.type === "video" &&
+                                    lesson.videoUrl &&
+                                    (canWatchVideo ? (
+                                      videoSource ? (
+                                        <button
+                                          className={styles.previewButton}
+                                          type="button"
+                                          onClick={() =>
+                                            setPreviewLesson({
+                                              title: lesson.title,
+                                              videoSource,
+                                            })
+                                          }
+                                        >
+                                          <PlayCircleFilledWhiteOutlinedIcon aria-hidden="true" />
+                                          <span>
+                                            {lesson.isPreview
+                                              ? "Xem trước"
+                                              : "Xem video"}
+                                          </span>
+                                        </button>
+                                      ) : (
+                                        <span
+                                          className={styles.videoStatus}
+                                          role="status"
+                                        >
+                                          Đang tải video bài học...
+                                        </span>
+                                      )
+                                    ) : (
+                                      <span className={styles.lockedVideoHint}>
+                                        <LockOutlinedIcon aria-hidden="true" />
+                                        <span>Mua khóa học để xem</span>
+                                      </span>
+                                    ))}
+                                  {lesson.duration && (
+                                    <span className={styles.lessonDuration}>
+                                      {lesson.duration}
+                                    </span>
+                                  )}
+                                </div>
+                              </li>
+                            );
+                          })
+                        : section.lessons.map((lesson) => (
+                            <li key={lesson}>{lesson}</li>
+                          ))}
                     </ul>
                   </details>
                 ))}
@@ -210,6 +294,11 @@ export default function CourseDetail({
                   <li key={requirement}>{requirement}</li>
                 ))}
               </ul>
+            </section>
+
+            <section className={styles.contentSection}>
+              <h2>{t("courseFullDescription")}</h2>
+              <p className={styles.courseDescription}>{details.description}</p>
             </section>
 
             <section className={styles.contentSection}>
@@ -280,12 +369,12 @@ export default function CourseDetail({
             <div
               className={styles.preview}
               role="img"
-              aria-label={t(course.titleKey)}
+              aria-label={courseTitle}
               style={{
-                backgroundImage: `linear-gradient(135deg, rgba(20, 17, 44, .12), rgba(20, 17, 44, .25)), url("${course.image}")`,
+                backgroundImage: `linear-gradient(135deg, rgba(20, 17, 44, .12), rgba(20, 17, 44, .25)), url("${courseImage}")`,
               }}
             >
-              <span>{course.mark}</span>
+              {!course.hasCustomThumbnail && <span>{course.mark}</span>}
             </div>
             <div className={styles.purchaseBody}>
               <div className={styles.price}>
@@ -337,6 +426,37 @@ export default function CourseDetail({
           </aside>
         </div>
       </main>
+      <Dialog
+        open={Boolean(previewLesson)}
+        onClose={() => setPreviewLesson(null)}
+        fullWidth
+        maxWidth="md"
+        aria-labelledby="course-video-preview-title"
+      >
+        {previewLesson && (
+          <>
+            <DialogTitle id="course-video-preview-title" sx={{ pr: 7 }}>
+              {previewLesson.title}
+              <IconButton
+                aria-label="Đóng video xem trước"
+                onClick={() => setPreviewLesson(null)}
+                sx={{ position: "absolute", right: 8, top: 8 }}
+              >
+                <CloseRoundedIcon />
+              </IconButton>
+            </DialogTitle>
+            <DialogContent dividers>
+              <HlsVideoPlayer
+                className={styles.previewDialogVideo}
+                key={previewLesson.videoSource}
+                src={previewLesson.videoSource}
+                ariaLabel={previewLesson.title}
+                autoPlay
+              />
+            </DialogContent>
+          </>
+        )}
+      </Dialog>
       <SiteFooter />
     </div>
   );

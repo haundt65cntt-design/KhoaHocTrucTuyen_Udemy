@@ -1,4 +1,4 @@
-import { courses as catalogCourses } from "./course-catalog";
+import { courses as catalogCourses, type Course } from "./course-catalog";
 import { translate } from "../i18n/messages";
 import type {
   AdminCourseRecord,
@@ -129,6 +129,7 @@ export function mergeOrdersWithStudentStore(
   adminOrders: AdminOrderRecord[],
   studentStore: StudentStore | null,
   fallbackUser?: { name: string; email: string } | null,
+  allCourses: Course[] = catalogCourses,
 ): AdminOrderRecord[] {
   if (!studentStore || studentStore.orders.length === 0) {
     return adminOrders;
@@ -139,9 +140,9 @@ export function mergeOrdersWithStudentStore(
     .filter((order) => !existingIds.has(order.id))
     .map((order) => {
       const items = order.courseIds.map((courseId) => {
-        const course = catalogCourses.find((c) => c.id === courseId);
+        const course = allCourses.find((c) => c.id === courseId);
         const title = course
-          ? translate("vi", course.titleKey)
+          ? course.customTitle ?? translate("vi", course.titleKey)
           : `Khóa học #${courseId}`;
         const price = course?.priceAmount ?? 0;
         const shareDiscount =
@@ -196,6 +197,7 @@ export function mergeOrdersWithStudentStore(
 export function mergeReviewsWithStudentStore(
   adminReviews: AdminReviewRecord[],
   studentStore: StudentStore | null,
+  allCourses: Course[] = catalogCourses,
 ): AdminReviewRecord[] {
   if (!studentStore || studentStore.reviews.length === 0) {
     return adminReviews;
@@ -205,12 +207,12 @@ export function mergeReviewsWithStudentStore(
   const studentReviews: AdminReviewRecord[] = studentStore.reviews
     .filter((rev) => !existingIds.has(rev.id))
     .map((rev) => {
-      const course = catalogCourses.find((c) => c.id === rev.courseId);
+      const course = allCourses.find((c) => c.id === rev.courseId);
       return {
         id: rev.id,
         courseId: rev.courseId,
         tenKhoaHoc: course
-          ? translate("vi", course.titleKey)
+          ? course.customTitle ?? translate("vi", course.titleKey)
           : `Khóa học #${rev.courseId}`,
         tenHocVien: rev.author || "Học viên",
         emailHocVien: "student@udemy-demo.vn",

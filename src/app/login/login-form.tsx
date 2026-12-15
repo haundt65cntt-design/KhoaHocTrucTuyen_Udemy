@@ -2,24 +2,33 @@
 
 import { FormEvent, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import SocialAuthButtons from "../../components/social-auth-buttons";
 import styles from "./login.module.css";
 import { useLanguage } from "../../i18n/language-provider";
-import { ensureUserInAdminStore } from "../../lib/admin-store";
-import { AuthApiError, loginAuthRequest } from "../../lib/auth-api";
+import {
+  AuthApiError,
+  getInstructorReturnPath,
+  loginAuthRequest,
+} from "../../lib/auth-api";
 
 type LoginStep = "email" | "password";
 
 export default function LoginForm() {
   const { t } = useLanguage();
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const justRegistered = searchParams.get("registered") === "1";
   const [step, setStep] = useState<LoginStep>("email");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [message, setMessage] = useState("");
-  const [messageType, setMessageType] = useState<"error" | "info">("error");
+  const [message, setMessage] = useState(
+    justRegistered ? t("authSignupSuccess") : "",
+  );
+  const [messageType, setMessageType] = useState<"error" | "info">(
+    justRegistered ? "info" : "error",
+  );
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -35,20 +44,18 @@ export default function LoginForm() {
     setIsSubmitting(true);
     try {
       const user = await loginAuthRequest(email, password);
-      ensureUserInAdminStore({
-        hoTen: user.name,
-        email: user.email,
-        vaiTro:
-          user.role === "Admin" || user.role === "GiangVien"
-            ? user.role
-            : "HocVien",
-      });
+      const instructorReturnPath = getInstructorReturnPath();
       const destination =
-        user.role === "GiangVien"
+        instructorReturnPath ??
+        (user.role === "GiangVien"
           ? "/instructor/profile"
           : user.role === "Admin"
             ? "/admin/dashboard"
-            : "/";
+            : "/");
+      if (instructorReturnPath) {
+        window.location.assign(destination);
+        return;
+      }
       router.replace(destination);
       router.refresh();
     } catch (error) {
@@ -178,7 +185,17 @@ export default function LoginForm() {
       <div className={styles.accountLinks}>
         <p>
           {t("noAccount")}{" "}
-          <Link href="/signup">
+          <Link
+            href="/signup"
+            onClick={(event) => {
+              const returnPath = getInstructorReturnPath();
+              if (!returnPath) return;
+              event.preventDefault();
+              router.push(
+                `/instructor/register?redirect=${encodeURIComponent(returnPath)}`,
+              );
+            }}
+          >
             {t("register")}
           </Link>
         </p>

@@ -16,9 +16,9 @@ import type { MessageKey } from "../i18n/messages";
 import {
   categories,
   categoryMessages,
-  courses,
 } from "../lib/course-catalog";
 import { useAuthSession } from "../lib/use-auth-session";
+import { useCatalogCourses } from "../lib/use-catalog-courses";
 
 type HeroSlide = {
   image: string;
@@ -127,6 +127,7 @@ export default function Home() {
   const [skillPageIndex, setSkillPageIndex] = useState(0);
   const auth = useAuthSession();
   const currentUser = auth.user;
+  const courses = useCatalogCourses();
 
   useEffect(() => {
     document.title = `Udemy | ${t("heroFirst")} ${t("heroSecond")}`;
@@ -153,13 +154,13 @@ export default function Home() {
     return courses.filter((course) => {
       const matchesCategory =
         selectedCategory === "Tất cả" || course.category === selectedCategory;
-      const searchableText = `${t(course.titleKey)} ${course.instructor} ${t(
+      const searchableText = `${course.customTitle ?? t(course.titleKey)} ${course.instructor} ${t(
         categoryMessages[course.category],
       )}`.toLocaleLowerCase(locale);
 
       return matchesCategory && searchableText.includes(normalizedQuery);
     });
-  }, [locale, query, selectedCategory, t]);
+  }, [courses, locale, query, selectedCategory, t]);
 
   const toggleFavorite = (courseId: number) => {
     setFavorites((current) =>

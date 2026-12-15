@@ -20,44 +20,51 @@ function openMediaDatabase(): Promise<IDBDatabase> {
 export async function saveMedia(key: string, blob: Blob): Promise<void> {
   const database = await openMediaDatabase();
 
-  await new Promise<void>((resolve, reject) => {
-    const transaction = database.transaction(STORE_NAME, "readwrite");
-    transaction.objectStore(STORE_NAME).put(blob, key);
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error);
-  });
-
-  database.close();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction(STORE_NAME, "readwrite");
+      transaction.objectStore(STORE_NAME).put(blob, key);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () =>
+        reject(transaction.error ?? new Error("Không thể lưu video."));
+    });
+  } finally {
+    database.close();
+  }
 }
 
 export async function getMediaBlob(key: string): Promise<Blob | null> {
   const database = await openMediaDatabase();
 
-  const blob = await new Promise<Blob | null>((resolve, reject) => {
-    const transaction = database.transaction(STORE_NAME, "readonly");
-    const request = transaction.objectStore(STORE_NAME).get(key);
-    request.onsuccess = () => {
-      const result = request.result;
-      if (result instanceof Blob) {
-        resolve(result);
-        return;
-      }
+  try {
+    return await new Promise<Blob | null>((resolve, reject) => {
+      const transaction = database.transaction(STORE_NAME, "readonly");
+      const request = transaction.objectStore(STORE_NAME).get(key);
+      request.onsuccess = () => {
+        const result = request.result;
+        if (result instanceof Blob) {
+          resolve(result);
+          return;
+        }
 
-      if (
-        result &&
-        typeof result === "object" &&
-        typeof (result as Blob).size === "number" &&
-        typeof (result as Blob).slice === "function"
-      ) {
-        resolve(result as Blob);
-        return;
-      }
+        if (
+          result &&
+          typeof result === "object" &&
+          typeof (result as Blob).size === "number" &&
+          typeof (result as Blob).slice === "function"
+        ) {
+          resolve(result as Blob);
+          return;
+        }
 
-      resolve(null);
-    };
-    request.onerror = () => reject(request.error);
-  });
-
-  database.close();
-  return blob;
+        resolve(null);
+      };
+      request.onerror = () => reject(request.error);
+      transaction.onabort = () =>
+        reject(transaction.error ?? new Error("Không thể tải video."));
+    });
+  } finally {
+    database.close();
+  }
 }

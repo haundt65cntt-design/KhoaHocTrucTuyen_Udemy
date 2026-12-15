@@ -15,6 +15,8 @@ import { AuthService } from './auth.service.js';
 import { LoginDto } from './dto/login.dto.js';
 import { RegisterDto } from './dto/register.dto.js';
 import { VerifyRegistrationCodeDto } from './dto/verify-registration-code.dto.js';
+import { HandoffLoginDto } from './dto/handoff-login.dto.js';
+import { HandoffRegisterDto } from './dto/handoff-register.dto.js';
 
 const AUTH_COOKIE_MAX_AGE = 24 * 60 * 60 * 1000;
 
@@ -29,7 +31,13 @@ export class AuthController {
       throw new UnauthorizedException('INVALID_SESSION');
     }
 
-    return { user: await this.authService.getCurrentUser(token) };
+    const user = await this.authService.getCurrentUser(token);
+    return {
+      maNguoiDung: user.id,
+      hoTen: user.name,
+      email: user.email,
+      vaiTro: user.role,
+    };
   }
 
   @Post('logout')
@@ -41,13 +49,21 @@ export class AuthController {
       sameSite: 'lax',
       path: '/',
     });
-    return { loggedOut: true };
+    return {
+      message: 'Đăng xuất thành công. Vui lòng xóa Access Token.',
+    };
   }
 
   @Post('register/request-code')
   @HttpCode(HttpStatus.OK)
   requestRegistrationCode(@Body() input: RegisterDto) {
     return this.authService.requestRegistrationCode(input);
+  }
+
+  @Post('register')
+  @HttpCode(HttpStatus.CREATED)
+  register(@Body() input: HandoffRegisterDto) {
+    return this.authService.register(input);
   }
 
   @Post('register/verify-code')
@@ -66,12 +82,23 @@ export class AuthController {
   @Post('login')
   @HttpCode(HttpStatus.OK)
   async login(
-    @Body() input: LoginDto,
+    @Body() input: HandoffLoginDto,
     @Res({ passthrough: true }) response: Response,
   ) {
-    const result = await this.authService.login(input);
+    const result = await this.authService.login({
+      email: input.email,
+      password: input.matKhau,
+    } satisfies LoginDto);
     this.setAuthCookie(response, result.accessToken);
-    return { user: result.user };
+    return {
+      access_token: result.accessToken,
+      user: {
+        maNguoiDung: result.user.id,
+        hoTen: result.user.name,
+        email: result.user.email,
+        vaiTro: result.user.role,
+      },
+    };
   }
 
   private setAuthCookie(response: Response, token: string) {
@@ -85,6 +112,11 @@ export class AuthController {
   }
 
   private readAccessToken(request: Request): string | undefined {
+    const authorization = request.headers.authorization;
+    if (authorization?.startsWith('Bearer ')) {
+      return authorization.slice('Bearer '.length);
+    }
+
     const cookieHeader = request.headers.cookie;
     if (!cookieHeader) {
       return undefined;
