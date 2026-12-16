@@ -287,7 +287,7 @@ export function useCatalogCourses(): Course[] {
 
   useEffect(() => {
     let disposed = false;
-    const objectUrls: string[] = [];
+    let createdUrls: string[] = [];
     const mediaKeys = new Set<string>();
 
     stored.forEach((item) => {
@@ -305,16 +305,22 @@ export function useCatalogCourses(): Course[] {
         const blob = await getMediaBlob(key);
         if (!blob) return [key, ""] as const;
         const objectUrl = URL.createObjectURL(blob);
-        objectUrls.push(objectUrl);
         return [key, objectUrl] as const;
       })
     )
       .then((entries) => {
-        if (disposed) return;
+        if (disposed) {
+          entries.forEach(([, url]) => {
+            if (url) URL.revokeObjectURL(url);
+          });
+          return;
+        }
         const nextMap: Record<string, string> = {};
+        createdUrls = [];
         entries.forEach(([key, url]) => {
           if (url) {
             nextMap[key] = url;
+            createdUrls.push(url);
           }
         });
         setResolvedThumbnails(nextMap);
@@ -325,7 +331,7 @@ export function useCatalogCourses(): Course[] {
 
     return () => {
       disposed = true;
-      objectUrls.forEach((url) => URL.revokeObjectURL(url));
+      createdUrls.forEach((url) => URL.revokeObjectURL(url));
     };
   }, [stored]);
 
@@ -400,7 +406,7 @@ export function useLocalCatalogCourse(courseId: string): {
     }
 
     let disposed = false;
-    const objectUrls: string[] = [];
+    let createdUrls: string[] = [];
     const mediaKeys = new Set<string>();
 
     if (
@@ -427,16 +433,22 @@ export function useLocalCatalogCourse(courseId: string): {
         const blob = await getMediaBlob(key);
         if (!blob) return [key, ""] as const;
         const objectUrl = URL.createObjectURL(blob);
-        objectUrls.push(objectUrl);
         return [key, objectUrl] as const;
       })
     )
       .then((entries) => {
-        if (disposed) return;
+        if (disposed) {
+          entries.forEach(([, url]) => {
+            if (url) URL.revokeObjectURL(url);
+          });
+          return;
+        }
         const nextMap: Record<string, string> = {};
+        createdUrls = [];
         entries.forEach(([key, url]) => {
           if (url) {
             nextMap[key] = url;
+            createdUrls.push(url);
           }
         });
         setResolvedMedia(nextMap);
@@ -447,7 +459,7 @@ export function useLocalCatalogCourse(courseId: string): {
 
     return () => {
       disposed = true;
-      objectUrls.forEach((url) => URL.revokeObjectURL(url));
+      createdUrls.forEach((url) => URL.revokeObjectURL(url));
     };
   }, [details, matched.storedItem]);
 

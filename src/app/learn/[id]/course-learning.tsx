@@ -437,6 +437,13 @@ export default function CourseLearning({
                       : `Trạng thái hiện tại: ${activeVodPlayback.videoStatus}. Hệ thống sẽ tự kiểm tra lại...`}
                   </span>
                 </div>
+              ) : lessonVideoUrl?.startsWith("media:") ? (
+                <div className={styles.playerPlaceholder}>
+                  <p>Không tải được video đã lưu trên trình duyệt</p>
+                  <span>
+                    Video chỉ lưu trong IndexedDB của trình duyệt đã tạo khóa học. Nếu bạn đổi trình duyệt hoặc xóa dữ liệu web, vui lòng tải lại video.
+                  </span>
+                </div>
               ) : (
                 <div className={styles.playerPlaceholder}>
                   <p>Chưa có video cho bài học này</p>
