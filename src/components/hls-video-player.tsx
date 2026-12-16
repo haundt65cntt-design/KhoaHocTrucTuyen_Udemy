@@ -37,8 +37,18 @@ export default function HlsVideoPlayer({
   const restoredPositionRef = useRef<boolean>(false);
   const onProgressRef = useRef(onProgress);
   const onErrorRef = useRef(onError);
-  const [levels, setLevels] = useState<QualityLevel[]>([]);
+  const [levelsState, setLevelsState] = useState<{
+    src: string;
+    levels: QualityLevel[];
+  }>({ src: "", levels: [] });
   const [selectedLevel, setSelectedLevel] = useState<number>(-1);
+  const [playbackIssue, setPlaybackIssue] = useState<{
+    src: string;
+    message: string;
+  } | null>(null);
+
+  const levels = levelsState.src === src ? levelsState.levels : [];
+  const visibleError = playbackIssue?.src === src ? playbackIssue.message : "";
 
   useEffect(() => {
     onProgressRef.current = onProgress;
@@ -81,8 +91,9 @@ export default function HlsVideoPlayer({
             ? `${level.height}p`
             : `${Math.round(level.bitrate / 1000)} kbps`,
         }));
-        setLevels(nextLevels);
+        setLevelsState({ src, levels: nextLevels });
         setSelectedLevel(-1);
+        setPlaybackIssue(null);
 
         if (autoPlay) {
           void video.play().catch(() => {});
@@ -106,46 +117,63 @@ export default function HlsVideoPlayer({
           return;
         }
 
+        const msg =
+          "Không thể phát video HLS. Kiểm tra quyền truy cập hoặc kết nối mạng.";
+        setPlaybackIssue({ src, message: msg });
         hls.destroy();
-        onErrorRef.current?.(
-          "Không thể phát video HLS. Kiểm tra quyền truy cập hoặc kết nối mạng.",
-        );
+        onErrorRef.current?.(msg);
       });
 
       hls.loadSource(src);
       hls.attachMedia(video);
 
       return () => {
-        setLevels([]);
-        setSelectedLevel(-1);
         hls.destroy();
         hlsRef.current = null;
       };
     }
 
     video.src = src;
+    video.load();
     if (autoPlay) {
       void video.play().catch(() => {});
     }
 
     return () => {
+      video.pause();
       video.removeAttribute("src");
-      video.load();
     };
   }, [autoPlay, src]);
 
   const handleLoadedMetadata = () => {
     const video = videoRef.current;
-    if (!video || restoredPositionRef.current) return;
-    restoredPositionRef.current = true;
+    if (!video) return;
 
-    if (
-      initialPositionSec > 0 &&
-      Number.isFinite(video.duration) &&
-      (video.duration === 0 || initialPositionSec < video.duration - 2)
-    ) {
-      video.currentTime = initialPositionSec;
+    if (!restoredPositionRef.current) {
+      restoredPositionRef.current = true;
+      if (
+        initialPositionSec > 0 &&
+        Number.isFinite(video.duration) &&
+        (video.duration === 0 || initialPositionSec < video.duration - 2)
+      ) {
+        video.currentTime = initialPositionSec;
+      }
     }
+  };
+
+  const handleLoadedData = () => {
+    const video = videoRef.current;
+    if (!video) return;
+
+    if (video.videoWidth === 0 || video.videoHeight === 0) {
+      const msg =
+        "Trình duyệt không giải mã được hình ảnh của video này (thường do codec H.265/HEVC hoặc định dạng không hỗ trợ). Hãy chuyển video sang MP4 (H.264).";
+      setPlaybackIssue({ src, message: msg });
+      onErrorRef.current?.(msg);
+      return;
+    }
+
+    setPlaybackIssue(null);
   };
 
   const reportProgress = (force: boolean) => {
@@ -171,27 +199,63 @@ export default function HlsVideoPlayer({
   };
 
   return (
-    <div>
+    <div
+      style={{
+        width: "100%",
+        height: "100%",
+        display: "flex",
+        flexDirection: "column",
+        minHeight: 0,
+      }}
+    >
       <video
         ref={videoRef}
         className={className}
         poster={poster}
         controls
         playsInline
-        preload="metadata"
+        preload={src.startsWith("blob:") ? "auto" : "metadata"}
         aria-label={ariaLabel}
+        style={{
+          width: "100%",
+          flex: 1,
+          minHeight: 0,
+          backgroundColor: "#000",
+        }}
         onLoadedMetadata={handleLoadedMetadata}
+        onLoadedData={handleLoadedData}
         onTimeUpdate={() => reportProgress(false)}
         onPause={() => reportProgress(true)}
         onEnded={() => reportProgress(true)}
-        onError={() =>
-          onErrorRef.current?.(
-            "Không thể tải video. Kiểm tra URL, định dạng và quyền truy cập của nguồn.",
-          )
-        }
+        onError={() => {
+          const video = videoRef.current;
+          if (!video?.getAttribute("src") && !isHlsUrl(src)) {
+            return;
+          }
+          const msg =
+            "Không thể tải video. Kiểm tra định dạng MP4 (H.264), URL hoặc quyền truy cập.";
+          setPlaybackIssue({ src, message: msg });
+          onErrorRef.current?.(msg);
+        }}
       >
         Trình duyệt của bạn không hỗ trợ phát video.
       </video>
+
+      {visibleError && (
+        <div
+          role="alert"
+          style={{
+            padding: "8px 12px",
+            background: "#fff4f4",
+            color: "#8b1e1e",
+            borderTop: "1px solid #f5c2c7",
+            fontSize: "13px",
+            textAlign: "left",
+          }}
+        >
+          {visibleError}
+        </div>
+      )}
 
       {levels.length > 1 && (
         <div
@@ -200,7 +264,9 @@ export default function HlsVideoPlayer({
             justifyContent: "flex-end",
             alignItems: "center",
             gap: "8px",
-            marginTop: "8px",
+            padding: "6px 10px",
+            background: "#f7f9fa",
+            color: "#1c1d1f",
             fontSize: "13px",
           }}
         >

@@ -273,6 +273,8 @@ export default function CreateCoursePage() {
     );
   };
 
+  const lecturePreviewUrlsRef = useRef<string[]>([]);
+
   const handleVideoFileChange = (
     sectionId: string,
     lectureId: string,
@@ -280,7 +282,8 @@ export default function CreateCoursePage() {
   ) => {
     if (!file) return;
 
-    const objectUrl = URL.createObjectURL(file);
+    const previewUrl = URL.createObjectURL(file);
+    lecturePreviewUrlsRef.current.push(previewUrl);
     const tempVideo = document.createElement("video");
     tempVideo.preload = "metadata";
 
@@ -289,33 +292,32 @@ export default function CreateCoursePage() {
         section.id === sectionId
           ? {
             ...section,
-            lectures: section.lectures.map((lecture) =>
-              lecture.id === lectureId
-                ? {
-                  ...lecture,
-                  videoFileName: file.name,
-                  videoFile: file,
-                  videoUrl: "",
-                  videoPreviewUrl: undefined,
-                  duration: "00:00",
-                  title: lecture.title.trim()
-                    ? lecture.title
-                    : file.name.replace(/\.[^/.]+$/, ""),
-                }
-                : lecture
-            ),
+            lectures: section.lectures.map((lecture) => {
+              if (lecture.id !== lectureId) return lecture;
+              if (lecture.videoPreviewUrl?.startsWith("blob:")) {
+                URL.revokeObjectURL(lecture.videoPreviewUrl);
+              }
+              return {
+                ...lecture,
+                videoFileName: file.name,
+                videoFile: file,
+                videoUrl: "",
+                videoPreviewUrl: previewUrl,
+                vodError: "",
+                duration: "00:00",
+                title: lecture.title.trim()
+                  ? lecture.title
+                  : file.name.replace(/\.[^/.]+$/, ""),
+              };
+            }),
           }
           : section
       )
     );
 
-    let objectUrlReleased = false;
-    const releaseObjectUrl = () => {
-      if (objectUrlReleased) return;
-      objectUrlReleased = true;
+    const cleanupTempVideo = () => {
       tempVideo.onloadedmetadata = null;
       tempVideo.onerror = null;
-      URL.revokeObjectURL(objectUrl);
       tempVideo.removeAttribute("src");
       tempVideo.load();
     };
@@ -326,6 +328,8 @@ export default function CreateCoursePage() {
       const secs = String(totalSeconds % 60).padStart(2, "0");
       const formattedDuration =
         totalSeconds > 0 ? `${mins}:${secs}` : "00:00";
+      const hasNoVideoTrack =
+        tempVideo.videoWidth === 0 || tempVideo.videoHeight === 0;
 
       setSections((prev) =>
         prev.map((s) =>
@@ -337,6 +341,9 @@ export default function CreateCoursePage() {
                   ? {
                     ...l,
                     duration: formattedDuration,
+                    vodError: hasNoVideoTrack
+                      ? "Cảnh báo: Trình duyệt không giải mã được hình ảnh của video này (thường do codec H.265/HEVC hoặc định dạng không hỗ trợ), khi phát sẽ bị màn hình đen. Nên chuyển sang MP4 (H.264)."
+                      : "",
                   }
                   : l
               ),
@@ -344,18 +351,40 @@ export default function CreateCoursePage() {
             : s
         )
       );
-      releaseObjectUrl();
+      cleanupTempVideo();
     };
-    tempVideo.onerror = releaseObjectUrl;
-    tempVideo.src = objectUrl;
+    tempVideo.onerror = () => {
+      setSections((prev) =>
+        prev.map((s) =>
+          s.id === sectionId
+            ? {
+              ...s,
+              lectures: s.lectures.map((l) =>
+                l.id === lectureId && l.videoFile === file
+                  ? {
+                    ...l,
+                    vodError:
+                      "Không thể đọc tệp video này trên trình duyệt. Vui lòng chọn tệp MP4 (H.264) hợp lệ.",
+                  }
+                  : l
+              ),
+            }
+            : s
+        )
+      );
+      cleanupTempVideo();
+    };
+    tempVideo.src = previewUrl;
   };
 
   const pollTimersRef = useRef<number[]>([]);
 
   useEffect(() => {
     const timers = pollTimersRef.current;
+    const previewUrls = lecturePreviewUrlsRef.current;
     return () => {
       timers.forEach((timerId) => window.clearTimeout(timerId));
+      previewUrls.forEach((url) => URL.revokeObjectURL(url));
     };
   }, []);
 
@@ -1117,6 +1146,22 @@ export default function CreateCoursePage() {
                                 <Typography variant="caption" noWrap>
                                   {lecture.videoFileName}
                                 </Typography>
+                              )}
+
+                              {lecture.videoPreviewUrl && !lecture.vodError && (
+                                <Box
+                                  component="video"
+                                  src={lecture.videoPreviewUrl}
+                                  controls
+                                  preload="metadata"
+                                  sx={{
+                                    width: "100%",
+                                    maxWidth: 260,
+                                    maxHeight: 146,
+                                    borderRadius: 1,
+                                    bgcolor: "#000",
+                                  }}
+                                />
                               )}
 
                               {lecture.videoFile && lecture.vodLessonId?.trim() && (
