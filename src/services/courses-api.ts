@@ -150,12 +150,22 @@ export async function updateCourseApi(
   payload: UpdateCoursePayload,
 ): Promise<BackendCourseDetail> {
   const body: UpdateCoursePayload = {};
-  if (payload.tenKhoaHoc !== undefined) body.tenKhoaHoc = payload.tenKhoaHoc.trim();
+  if (payload.tenKhoaHoc !== undefined && payload.tenKhoaHoc.trim()) {
+    body.tenKhoaHoc = payload.tenKhoaHoc.trim();
+  }
   if (payload.maDanhMuc !== undefined) body.maDanhMuc = payload.maDanhMuc;
-  if (payload.duongDan !== undefined) body.duongDan = payload.duongDan.trim();
-  if (payload.moTaNgan !== undefined) body.moTaNgan = payload.moTaNgan.trim();
-  if (payload.moTaChiTiet !== undefined) body.moTaChiTiet = payload.moTaChiTiet.trim();
-  if (payload.anhBia !== undefined) body.anhBia = payload.anhBia.trim();
+  if (payload.duongDan !== undefined && payload.duongDan.trim()) {
+    body.duongDan = payload.duongDan.trim();
+  }
+  if (payload.moTaNgan !== undefined && payload.moTaNgan.trim()) {
+    body.moTaNgan = payload.moTaNgan.trim();
+  }
+  if (payload.moTaChiTiet !== undefined && payload.moTaChiTiet.trim()) {
+    body.moTaChiTiet = payload.moTaChiTiet.trim();
+  }
+  if (payload.anhBia !== undefined && payload.anhBia.trim()) {
+    body.anhBia = payload.anhBia.trim();
+  }
   if (typeof payload.giaGoc === "number" && Number.isFinite(payload.giaGoc)) {
     body.giaGoc = Math.max(0, payload.giaGoc);
   }
@@ -165,7 +175,9 @@ export async function updateCourseApi(
   ) {
     body.giaKhuyenMai = Math.max(0, payload.giaKhuyenMai);
   }
-  if (payload.trinhDo !== undefined) body.trinhDo = payload.trinhDo.trim();
+  if (payload.trinhDo !== undefined && payload.trinhDo.trim()) {
+    body.trinhDo = payload.trinhDo.trim();
+  }
 
   return apiRequest<BackendCourseDetail>(
     `/courses/${encodeURIComponent(String(id))}`,

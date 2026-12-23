@@ -626,8 +626,11 @@ export default function CreateCoursePage() {
           });
           const lessonId = createdLesson.maBaiHoc;
 
-          // Bước 4: Nếu bài học có file video đã chọn, upload R2 và kích hoạt process HLS bằng lessonId
+          // Bước 4: Nếu bài học có file video đã chọn, lưu bản dự phòng IndexedDB, upload R2 và kích hoạt process HLS bằng lessonId
           if (lec.type === "video" && lec.videoFile) {
+            void saveMedia(`media:vod-fallback:${lessonId}`, lec.videoFile).catch(
+              () => {},
+            );
             patchLectureState(sec.id, lec.id, {
               vodError: "",
               uploadProgress: 0,

@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import CheckCircleOutlineRoundedIcon from "@mui/icons-material/CheckCircleOutlineRounded";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
@@ -17,6 +17,7 @@ import {
   type Course,
   type CourseDetails,
 } from "../../../lib/course-catalog";
+import { getMediaBlob } from "../../../lib/media-store";
 import {
   addCourseToCart,
   getCoursePurchaseStatus,
@@ -83,6 +84,19 @@ export default function CourseDetail({
   const isInCart = store?.cartCourseIds.includes(course.id);
   const [loadingLessonId, setLoadingLessonId] = useState<string | null>(null);
 
+  useEffect(() => {
+    const activeBlobUrl =
+      previewLesson?.videoSource?.startsWith("blob:") &&
+      !Object.values(resolvedMedia).includes(previewLesson.videoSource)
+        ? previewLesson.videoSource
+        : "";
+    return () => {
+      if (activeBlobUrl) {
+        URL.revokeObjectURL(activeBlobUrl);
+      }
+    };
+  }, [previewLesson?.videoSource, resolvedMedia]);
+
   const handleOpenLessonVideo = async (lesson: {
     id?: string;
     vodLessonId?: string | number;
@@ -90,6 +104,75 @@ export default function CourseDetail({
     videoSource?: string;
   }) => {
     setActionError("");
+    if (lesson.vodLessonId) {
+      const key = String(lesson.id ?? lesson.vodLessonId);
+      setLoadingLessonId(key);
+      try {
+        const playback = await getLessonPlayback(lesson.vodLessonId);
+        if (playback.videoStatus === "READY" && playback.manifestUrl) {
+          setPreviewLesson({
+            title: lesson.title,
+            videoSource: resolvePlaybackManifestUrl(playback.manifestUrl),
+          });
+          return;
+        }
+        const blob = await getMediaBlob(
+          `media:vod-fallback:${lesson.vodLessonId}`,
+        ).catch(() => null);
+        if (blob) {
+          setPreviewLesson({
+            title: lesson.title,
+            videoSource: URL.createObjectURL(blob),
+          });
+          return;
+        }
+        if (lesson.videoSource && !lesson.videoSource.includes("/vod/lessons/")) {
+          setPreviewLesson({
+            title: lesson.title,
+            videoSource: lesson.videoSource,
+          });
+          return;
+        }
+        setActionError(
+          `Video "${lesson.title}" hiện đang ở trạng thái: ${playback.videoStatus}. Vui lòng kiểm tra lại sau khi nén HLS xong.`,
+        );
+      } catch (err) {
+        const blob = await getMediaBlob(
+          `media:vod-fallback:${lesson.vodLessonId}`,
+        ).catch(() => null);
+        if (blob) {
+          setPreviewLesson({
+            title: lesson.title,
+            videoSource: URL.createObjectURL(blob),
+          });
+          return;
+        }
+        if (lesson.videoSource && !lesson.videoSource.includes("/vod/lessons/")) {
+          setPreviewLesson({
+            title: lesson.title,
+            videoSource: lesson.videoSource,
+          });
+          return;
+        }
+        const rawMsg =
+          err instanceof Error
+            ? err.message
+            : "Không thể tải video bài học từ máy chủ.";
+        if (rawMsg.toLowerCase().includes("chưa sẵn sàng")) {
+          setActionError(
+            isCourseCreator
+              ? `Video "${lesson.title}" chưa hoàn tất nén HLS trên máy chủ. Hãy vào "Chỉnh sửa khóa học" → bấm "Đổi video MP4" để tải lại video nếu bị treo quá lâu.`
+              : `Video "${lesson.title}" đang được máy chủ xử lý. Vui lòng thử lại sau ít phút.`,
+          );
+        } else {
+          setActionError(rawMsg);
+        }
+      } finally {
+        setLoadingLessonId(null);
+      }
+      return;
+    }
+
     if (lesson.videoSource) {
       setPreviewLesson({
         title: lesson.title,
@@ -97,34 +180,7 @@ export default function CourseDetail({
       });
       return;
     }
-    if (!lesson.vodLessonId) {
-      setActionError("Bài học này chưa có video để phát.");
-      return;
-    }
-
-    const key = String(lesson.id ?? lesson.vodLessonId);
-    setLoadingLessonId(key);
-    try {
-      const playback = await getLessonPlayback(lesson.vodLessonId);
-      if (playback.videoStatus === "READY" && playback.manifestUrl) {
-        setPreviewLesson({
-          title: lesson.title,
-          videoSource: resolvePlaybackManifestUrl(playback.manifestUrl),
-        });
-      } else {
-        setActionError(
-          `Video "${lesson.title}" hiện đang ở trạng thái: ${playback.videoStatus}. Vui lòng kiểm tra lại sau khi nén HLS xong.`,
-        );
-      }
-    } catch (err) {
-      setActionError(
-        err instanceof Error
-          ? err.message
-          : "Không thể tải video bài học từ máy chủ.",
-      );
-    } finally {
-      setLoadingLessonId(null);
-    }
+    setActionError("Bài học này chưa có video để phát.");
   };
 
   const handleAddToCart = () => {
@@ -276,6 +332,11 @@ export default function CourseDetail({
                   {lessonCount} {t("courseLessons")}
                 </p>
               </div>
+              {actionError && (
+                <p className={styles.actionError} role="alert" style={{ marginBottom: 12 }}>
+                  {actionError}
+                </p>
+              )}
               <div className={styles.curriculum}>
                 {details.curriculum.map((section, index) => (
                   <details key={section.title} open={index === 0}>
