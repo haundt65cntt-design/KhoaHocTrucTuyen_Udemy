@@ -46,9 +46,18 @@ import { useParams } from "next/navigation";
 import HlsVideoPlayer from "../../../../../components/hls-video-player";
 import InstructorLocalCourseEditForm from "../../../../../components/instructor-local-course-edit-form";
 import { slugifyVietnamese } from "../../../../../lib/admin-store";
-import { getMediaBlob, saveMedia } from "../../../../../lib/media-store";
+import {
+  deleteMedia,
+  getMediaBlob,
+  saveMedia,
+} from "../../../../../lib/media-store";
 import { useAuthSession } from "../../../../../lib/use-auth-session";
-import { useStoredInstructorCourses } from "../../../../../lib/use-catalog-courses";
+import {
+  getCourseExtraDetails,
+  INSTRUCTOR_COURSES_EVENT,
+  saveCourseExtraDetails,
+  useStoredInstructorCourses,
+} from "../../../../../lib/use-catalog-courses";
 import {
   ApiRequestError,
   getFriendlyApiErrorMessage,
@@ -144,10 +153,17 @@ export default function EditInstructorCoursePage() {
   const [moTaNgan, setMoTaNgan] = useState("");
   const [moTaChiTiet, setMoTaChiTiet] = useState("");
   const [anhBia, setAnhBia] = useState("");
+  const [thumbnailFile, setThumbnailFile] = useState<File | null>(null);
+  const [localThumbnailPreview, setLocalThumbnailPreview] = useState("");
+  const [removeLocalThumbnail, setRemoveLocalThumbnail] = useState(false);
   const [giaGoc, setGiaGoc] = useState("");
   const [giaKhuyenMai, setGiaKhuyenMai] = useState("");
   const [trinhDo, setTrinhDo] = useState("Co ban");
+  const [learningOutcomes, setLearningOutcomes] = useState<string[]>([""]);
+  const [requirements, setRequirements] = useState<string[]>([""]);
+  const [targetAudiences, setTargetAudiences] = useState<string[]>([""]);
   const [isSavingCourse, setIsSavingCourse] = useState(false);
+  const [saveStatusText, setSaveStatusText] = useState("");
   const [isSubmittingCourse, setIsSubmittingCourse] = useState(false);
 
   // Thêm chương mới
@@ -158,7 +174,7 @@ export default function EditInstructorCoursePage() {
     Record<number, string>
   >({});
 
-  // Chỉnh sửa từng bài học
+  // Chỉnh sửa từng bài học (đồng bộ cùng lúc khi bấm "Lưu thay đổi")
   const [editingLessonDrafts, setEditingLessonDrafts] = useState<
     Record<
       number,
@@ -168,10 +184,13 @@ export default function EditInstructorCoursePage() {
         thoiLuongGiay: string;
         duongDanNoiDung: string;
         noiDungVanBan: string;
+        laBaiHocXemThu: boolean;
       }
     >
   >({});
-  const [savingLessonId, setSavingLessonId] = useState<number | null>(null);
+  const [pendingLessonVideos, setPendingLessonVideos] = useState<
+    Record<number, File>
+  >({});
   const [localVideoPreviews, setLocalVideoPreviews] = useState<
     Record<number, string>
   >({});
@@ -265,6 +284,20 @@ export default function EditInstructorCoursePage() {
           : "",
       );
       setTrinhDo(courseDetail.trinhDo ?? "Co ban");
+      const extraDetails = getCourseExtraDetails(courseDetail.maKhoaHoc);
+      setLearningOutcomes(
+        extraDetails?.learningOutcomes?.length
+          ? extraDetails.learningOutcomes
+          : [""],
+      );
+      setRequirements(
+        extraDetails?.requirements?.length ? extraDetails.requirements : [""],
+      );
+      setTargetAudiences(
+        extraDetails?.targetAudiences?.length
+          ? extraDetails.targetAudiences
+          : [""],
+      );
 
       const sectionTitleMap: Record<number, string> = {};
       const lessonDraftMap: Record<
@@ -275,6 +308,7 @@ export default function EditInstructorCoursePage() {
           thoiLuongGiay: string;
           duongDanNoiDung: string;
           noiDungVanBan: string;
+          laBaiHocXemThu: boolean;
         }
       > = {};
       const statusMap: Record<number, VideoStatus> = {};
@@ -287,6 +321,7 @@ export default function EditInstructorCoursePage() {
             thoiLuongGiay: String(lesson.thoiLuongGiay ?? 0),
             duongDanNoiDung: lesson.duongDanNoiDung ?? "",
             noiDungVanBan: lesson.noiDungVanBan ?? "",
+            laBaiHocXemThu: Boolean(lesson.laBaiHocXemThu),
           };
           if (lesson.trangThaiVideo) {
             statusMap[lesson.maBaiHoc] = lesson.trangThaiVideo;
@@ -295,7 +330,21 @@ export default function EditInstructorCoursePage() {
       });
       setEditingSectionTitles(sectionTitleMap);
       setEditingLessonDrafts(lessonDraftMap);
+      setPendingLessonVideos({});
       setVodStatuses((prev) => ({ ...prev, ...statusMap }));
+
+      const thumbBlob = await getMediaBlob(
+        `media:thumbnail:${courseDetail.maKhoaHoc}`,
+      ).catch(() => null);
+      if (thumbBlob) {
+        const thumbObjectUrl = URL.createObjectURL(thumbBlob);
+        localVideoPreviewUrlsRef.current.push(thumbObjectUrl);
+        setLocalThumbnailPreview(thumbObjectUrl);
+      } else {
+        setLocalThumbnailPreview("");
+      }
+      setThumbnailFile(null);
+      setRemoveLocalThumbnail(false);
 
       const fallbackEntries = await Promise.all(
         sectionsWithLessons.flatMap((sec) =>
@@ -351,66 +400,28 @@ export default function EditInstructorCoursePage() {
     return () => window.clearTimeout(timer);
   }, [auth.status, auth.user, isLikelyLocalOnlyId, loadAll]);
 
-  const handleSaveCourse = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setActionError("");
-    const trimmedTitle = tenKhoaHoc.trim();
-    if (!trimmedTitle) {
-      setActionError("Tiêu đề khóa học không được để trống.");
+  const handleSelectThumbnailFile = (
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setActionError("Vui lòng chọn tệp hình ảnh hợp lệ (PNG, JPG, WebP...).");
       return;
     }
+    setActionError("");
+    const previewUrl = URL.createObjectURL(file);
+    localVideoPreviewUrlsRef.current.push(previewUrl);
+    setThumbnailFile(file);
+    setLocalThumbnailPreview(previewUrl);
+    setRemoveLocalThumbnail(false);
+  };
 
-    setIsSavingCourse(true);
-    try {
-      const normalizedSlug = slugifyVietnamese(duongDan.trim() || trimmedTitle);
-      const rawGiaGoc =
-        giaGoc === "" ? undefined : Math.max(0, Number(giaGoc) || 0);
-      const rawGiaKhuyenMai =
-        giaKhuyenMai === ""
-          ? undefined
-          : Math.max(0, Number(giaKhuyenMai) || 0);
-
-      const payload: Parameters<typeof updateCourseApi>[1] = {
-        tenKhoaHoc: trimmedTitle,
-        maDanhMuc,
-        trinhDo,
-      };
-      if (normalizedSlug && normalizedSlug !== course?.duongDan) {
-        payload.duongDan = normalizedSlug;
-      }
-      if (moTaNgan.trim()) {
-        payload.moTaNgan = moTaNgan.trim();
-      }
-      if (moTaChiTiet.trim()) {
-        payload.moTaChiTiet = moTaChiTiet.trim();
-      }
-      if (anhBia.trim()) {
-        payload.anhBia = anhBia.trim();
-      }
-      if (rawGiaGoc !== undefined) {
-        payload.giaGoc = rawGiaGoc;
-      }
-      if (rawGiaKhuyenMai !== undefined) {
-        payload.giaKhuyenMai = rawGiaKhuyenMai;
-      }
-
-      const updated = await updateCourseApi(courseId, payload);
-      if (updated && typeof updated === "object") {
-        setCourse(updated);
-      } else if (course) {
-        setCourse({
-          ...course,
-          ...payload,
-        });
-      }
-      setToast("Đã lưu thông tin khóa học lên máy chủ.");
-    } catch (err) {
-      setActionError(
-        getFriendlyApiErrorMessage(err, "Không thể cập nhật khóa học."),
-      );
-    } finally {
-      setIsSavingCourse(false);
-    }
+  const handleRemoveThumbnail = () => {
+    setThumbnailFile(null);
+    setLocalThumbnailPreview("");
+    setRemoveLocalThumbnail(true);
+    setAnhBia("");
   };
 
   const handleSubmitForReview = async () => {
@@ -461,27 +472,6 @@ export default function EditInstructorCoursePage() {
       );
     } finally {
       setIsCreatingSection(false);
-    }
-  };
-
-  const handleRenameSection = async (sectionId: number) => {
-    const title = (editingSectionTitles[sectionId] ?? "").trim();
-    if (!title) return;
-    setActionError("");
-    try {
-      const updated = await updateSectionApi(sectionId, { tenChuong: title });
-      setSections((prev) =>
-        prev.map((sec) =>
-          sec.maChuongHoc === sectionId
-            ? { ...sec, tenChuong: updated.tenChuong }
-            : sec,
-        ),
-      );
-      setToast("Đã cập nhật tên chương.");
-    } catch (err) {
-      setActionError(
-        getFriendlyApiErrorMessage(err, "Không thể cập nhật chương."),
-      );
     }
   };
 
@@ -631,8 +621,21 @@ export default function EditInstructorCoursePage() {
           thoiLuongGiay: String(created.thoiLuongGiay ?? 0),
           duongDanNoiDung: created.duongDanNoiDung ?? "",
           noiDungVanBan: created.noiDungVanBan ?? "",
+          laBaiHocXemThu: Boolean(created.laBaiHocXemThu),
         },
       }));
+      if (pendingVideoFile) {
+        const previewUrl = URL.createObjectURL(pendingVideoFile);
+        localVideoPreviewUrlsRef.current.push(previewUrl);
+        setLocalVideoPreviews((prev) => ({
+          ...prev,
+          [created.maBaiHoc]: previewUrl,
+        }));
+        setPendingLessonVideos((prev) => ({
+          ...prev,
+          [created.maBaiHoc]: pendingVideoFile,
+        }));
+      }
       setNewLessonForms((prev) => ({
         ...prev,
         [sectionId]: {
@@ -647,13 +650,9 @@ export default function EditInstructorCoursePage() {
       }));
       setToast(
         pendingVideoFile
-          ? `Đã tạo bài học "${created.tenBaiHoc}", đang tải video lên R2...`
+          ? `Đã tạo bài học "${created.tenBaiHoc}". Bấm "Lưu thay đổi" ở cuối trang để tải video lên.`
           : `Đã thêm bài học "${created.tenBaiHoc}".`,
       );
-
-      if (pendingVideoFile) {
-        void handleUploadLessonVideo(sectionId, created, pendingVideoFile);
-      }
     } catch (err) {
       setActionError(
         getFriendlyApiErrorMessage(err, "Không thể thêm bài học."),
@@ -670,128 +669,8 @@ export default function EditInstructorCoursePage() {
       thoiLuongGiay: String(lesson.thoiLuongGiay ?? 0),
       duongDanNoiDung: lesson.duongDanNoiDung ?? "",
       noiDungVanBan: lesson.noiDungVanBan ?? "",
+      laBaiHocXemThu: Boolean(lesson.laBaiHocXemThu),
     };
-
-  const handleSaveLesson = async (
-    sectionId: number,
-    lesson: BackendLesson,
-  ) => {
-    const draft = getLessonEditDraft(lesson);
-    const trimmedTitle = draft.tenBaiHoc.trim();
-    if (!trimmedTitle) {
-      setActionError("Tên bài học không được để trống.");
-      return;
-    }
-
-    const nextDuration = Math.max(0, Math.floor(Number(draft.thoiLuongGiay) || 0));
-    const payload: Parameters<typeof updateLessonApi>[1] = {
-      tenBaiHoc: trimmedTitle,
-      thoiLuongGiay: nextDuration,
-    };
-    if (draft.loaiBaiHoc !== lesson.loaiBaiHoc) {
-      payload.loaiBaiHoc = draft.loaiBaiHoc;
-    }
-    if (draft.loaiBaiHoc === "TaiLieu" && draft.duongDanNoiDung.trim()) {
-      payload.duongDanNoiDung = draft.duongDanNoiDung.trim();
-    }
-    if (draft.loaiBaiHoc === "VanBan" && draft.noiDungVanBan.trim()) {
-      payload.noiDungVanBan = draft.noiDungVanBan.trim();
-    }
-
-    setActionError("");
-    setSavingLessonId(lesson.maBaiHoc);
-    try {
-      let updated: BackendLesson | undefined;
-      try {
-        updated = await updateLessonApi(lesson.maBaiHoc, payload);
-      } catch (firstErr) {
-        if (
-          firstErr instanceof ApiRequestError &&
-          firstErr.status === 400 &&
-          payload.loaiBaiHoc !== undefined
-        ) {
-          const fallbackPayload: Parameters<typeof updateLessonApi>[1] = {
-            tenBaiHoc: trimmedTitle,
-            thoiLuongGiay: nextDuration,
-          };
-          updated = await updateLessonApi(lesson.maBaiHoc, fallbackPayload);
-        } else {
-          throw firstErr;
-        }
-      }
-
-      const mergedUpdated: BackendLesson =
-        updated && typeof updated === "object"
-          ? { ...lesson, ...updated }
-          : {
-              ...lesson,
-              tenBaiHoc: trimmedTitle,
-              loaiBaiHoc: payload.loaiBaiHoc ?? lesson.loaiBaiHoc,
-              thoiLuongGiay: nextDuration,
-              duongDanNoiDung:
-                payload.duongDanNoiDung ?? lesson.duongDanNoiDung,
-              noiDungVanBan: payload.noiDungVanBan ?? lesson.noiDungVanBan,
-            };
-
-      setSections((prev) =>
-        prev.map((sec) =>
-          sec.maChuongHoc === sectionId
-            ? {
-                ...sec,
-                lessons: sec.lessons.map((l) =>
-                  l.maBaiHoc === lesson.maBaiHoc ? mergedUpdated : l,
-                ),
-              }
-            : sec,
-        ),
-      );
-      setEditingLessonDrafts((prev) => ({
-        ...prev,
-        [lesson.maBaiHoc]: {
-          tenBaiHoc: mergedUpdated.tenBaiHoc,
-          loaiBaiHoc: mergedUpdated.loaiBaiHoc,
-          thoiLuongGiay: String(mergedUpdated.thoiLuongGiay ?? 0),
-          duongDanNoiDung: mergedUpdated.duongDanNoiDung ?? "",
-          noiDungVanBan: mergedUpdated.noiDungVanBan ?? "",
-        },
-      }));
-      setToast(`Đã cập nhật bài học "${mergedUpdated.tenBaiHoc}".`);
-    } catch (err) {
-      setActionError(
-        getFriendlyApiErrorMessage(err, "Không thể cập nhật bài học."),
-      );
-    } finally {
-      setSavingLessonId(null);
-    }
-  };
-
-  const handleTogglePreviewLesson = async (
-    sectionId: number,
-    lesson: BackendLesson,
-  ) => {
-    setActionError("");
-    try {
-      const updated = await updateLessonApi(lesson.maBaiHoc, {
-        laBaiHocXemThu: !lesson.laBaiHocXemThu,
-      });
-      setSections((prev) =>
-        prev.map((sec) =>
-          sec.maChuongHoc === sectionId
-            ? {
-                ...sec,
-                lessons: sec.lessons.map((l) =>
-                  l.maBaiHoc === lesson.maBaiHoc ? updated : l,
-                ),
-              }
-            : sec,
-        ),
-      );
-    } catch (err) {
-      setActionError(
-        getFriendlyApiErrorMessage(err, "Không thể cập nhật bài học."),
-      );
-    }
-  };
 
   const handleDeleteLesson = async (
     sectionId: number,
@@ -812,6 +691,11 @@ export default function EditInstructorCoursePage() {
             : sec,
         ),
       );
+      setPendingLessonVideos((prev) => {
+        const next = { ...prev };
+        delete next[lessonId];
+        return next;
+      });
       setToast(`Đã xóa bài học "${title}".`);
     } catch (err) {
       setActionError(
@@ -903,11 +787,7 @@ export default function EditInstructorCoursePage() {
       video.src = objectUrl;
     });
 
-  const handleUploadLessonVideo = async (
-    sectionId: number,
-    lesson: BackendLesson,
-    file: File,
-  ) => {
+  const handleStageLessonVideo = (lesson: BackendLesson, file: File) => {
     const lessonId = lesson.maBaiHoc;
     const localPreviewUrl = URL.createObjectURL(file);
     localVideoPreviewUrlsRef.current.push(localPreviewUrl);
@@ -918,6 +798,36 @@ export default function EditInstructorCoursePage() {
       }
       return { ...prev, [lessonId]: localPreviewUrl };
     });
+    setPendingLessonVideos((prev) => ({ ...prev, [lessonId]: file }));
+    setVodErrors((prev) => ({ ...prev, [lessonId]: "" }));
+
+    void probeVideoDurationSeconds(file).then((probedDuration) => {
+      if (probedDuration === undefined) return;
+      setEditingLessonDrafts((prev) => {
+        const current = prev[lessonId] ?? {
+          tenBaiHoc: lesson.tenBaiHoc,
+          loaiBaiHoc: lesson.loaiBaiHoc,
+          thoiLuongGiay: String(probedDuration),
+          duongDanNoiDung: lesson.duongDanNoiDung ?? "",
+          noiDungVanBan: lesson.noiDungVanBan ?? "",
+          laBaiHocXemThu: Boolean(lesson.laBaiHocXemThu),
+        };
+        return {
+          ...prev,
+          [lessonId]: {
+            ...current,
+            thoiLuongGiay: String(probedDuration),
+          },
+        };
+      });
+    });
+  };
+
+  const uploadQueuedLessonVideo = async (
+    lessonId: number,
+    file: File,
+    durationSeconds?: number,
+  ): Promise<boolean> => {
     await saveMedia(`media:vod-fallback:${lessonId}`, file)
       .then(() => {
         setVodFallbackAvailable((prev) => ({ ...prev, [lessonId]: true }));
@@ -928,59 +838,25 @@ export default function EditInstructorCoursePage() {
     setVodProgress((prev) => ({ ...prev, [lessonId]: 0 }));
     setVodStatuses((prev) => ({ ...prev, [lessonId]: "UPLOADING" }));
 
-    const probedDuration = await probeVideoDurationSeconds(file);
-    const effectiveDuration =
-      probedDuration ?? (lesson.thoiLuongGiay ?? undefined);
-
-    if (probedDuration !== undefined && probedDuration !== lesson.thoiLuongGiay) {
-      setEditingLessonDrafts((prev) => {
-        const current = prev[lessonId] ?? {
-          tenBaiHoc: lesson.tenBaiHoc,
-          loaiBaiHoc: lesson.loaiBaiHoc,
-          thoiLuongGiay: String(probedDuration),
-          duongDanNoiDung: lesson.duongDanNoiDung ?? "",
-          noiDungVanBan: lesson.noiDungVanBan ?? "",
-        };
-        return {
-          ...prev,
-          [lessonId]: {
-            ...current,
-            thoiLuongGiay: String(probedDuration),
-          },
-        };
-      });
-      updateLessonApi(lessonId, { thoiLuongGiay: probedDuration })
-        .then((updated) => {
-          if (!updated || typeof updated !== "object") return;
-          setSections((prev) =>
-            prev.map((sec) =>
-              sec.maChuongHoc === sectionId
-                ? {
-                    ...sec,
-                    lessons: sec.lessons.map((l) =>
-                      l.maBaiHoc === lessonId ? { ...l, ...updated } : l,
-                    ),
-                  }
-                : sec,
-            ),
-          );
-        })
-        .catch(() => {});
-    }
-
     try {
       await uploadAndProcessLessonVideo({
         lessonId,
         file,
-        durationSeconds: effectiveDuration,
+        durationSeconds,
         onStatusChange: (status) =>
           setVodStatuses((prev) => ({ ...prev, [lessonId]: status })),
         onProgress: (percent) =>
           setVodProgress((prev) => ({ ...prev, [lessonId]: percent })),
       });
       setVodStatuses((prev) => ({ ...prev, [lessonId]: "PROCESSING" }));
-      setToast("Đã tải video lên Cloudflare R2 và đưa vào hàng đợi nén HLS.");
+      setPendingLessonVideos((prev) => {
+        if (prev[lessonId] !== file) return prev;
+        const next = { ...prev };
+        delete next[lessonId];
+        return next;
+      });
       pollVodUntilSettled(lessonId);
+      return true;
     } catch (err) {
       setVodStatuses((prev) => ({ ...prev, [lessonId]: "FAILED" }));
       setVodErrors((prev) => ({
@@ -990,6 +866,354 @@ export default function EditInstructorCoursePage() {
           "Không thể tải video lên R2/HLS.",
         ),
       }));
+      return false;
+    }
+  };
+
+  const handleSaveAllChanges = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setActionError("");
+    const trimmedTitle = tenKhoaHoc.trim();
+    if (!trimmedTitle) {
+      setActionError("Tiêu đề khóa học không được để trống.");
+      return;
+    }
+
+    for (const sec of sections) {
+      for (const lesson of sec.lessons) {
+        const draft = getLessonEditDraft(lesson);
+        if (!draft.tenBaiHoc.trim()) {
+          setActionError(
+            `Tên bài học #${lesson.maBaiHoc} không được để trống.`,
+          );
+          return;
+        }
+      }
+    }
+
+    setIsSavingCourse(true);
+    try {
+      // 1. Lưu thông tin cơ bản & ảnh bìa khóa học
+      setSaveStatusText("Đang lưu thông tin & ảnh bìa khóa học...");
+      const normalizedSlug = slugifyVietnamese(duongDan.trim() || trimmedTitle);
+      const rawGiaGoc =
+        giaGoc === "" ? undefined : Math.max(0, Number(giaGoc) || 0);
+      const rawGiaKhuyenMai =
+        giaKhuyenMai === ""
+          ? undefined
+          : Math.max(0, Number(giaKhuyenMai) || 0);
+
+      const coursePayload: Parameters<typeof updateCourseApi>[1] = {
+        tenKhoaHoc: trimmedTitle,
+        maDanhMuc,
+        trinhDo,
+      };
+      if (normalizedSlug && normalizedSlug !== course?.duongDan) {
+        coursePayload.duongDan = normalizedSlug;
+      }
+      if (moTaNgan.trim()) {
+        coursePayload.moTaNgan = moTaNgan.trim();
+      }
+      if (moTaChiTiet.trim()) {
+        coursePayload.moTaChiTiet = moTaChiTiet.trim();
+      }
+      if (anhBia.trim()) {
+        coursePayload.anhBia = anhBia.trim();
+      }
+      if (rawGiaGoc !== undefined) {
+        coursePayload.giaGoc = rawGiaGoc;
+      }
+      if (rawGiaKhuyenMai !== undefined) {
+        coursePayload.giaKhuyenMai = rawGiaKhuyenMai;
+      }
+
+      const updatedCourse = await updateCourseApi(courseId, coursePayload);
+      if (thumbnailFile) {
+        await saveMedia(`media:thumbnail:${courseId}`, thumbnailFile);
+        setThumbnailFile(null);
+        setRemoveLocalThumbnail(false);
+      } else if (removeLocalThumbnail) {
+        await deleteMedia(`media:thumbnail:${courseId}`).catch(() => {});
+        setRemoveLocalThumbnail(false);
+      }
+
+      if (updatedCourse && typeof updatedCourse === "object") {
+        setCourse(updatedCourse);
+      } else if (course) {
+        setCourse({ ...course, ...coursePayload });
+      }
+      saveCourseExtraDetails(courseId, {
+        learningOutcomes,
+        requirements,
+        targetAudiences,
+      });
+
+      // 2. Lưu tên chương đã sửa & tạo chương mới nếu đang nhập dở
+      setSaveStatusText("Đang lưu thay đổi chương học...");
+      const workingSections: SectionWithLessons[] = sections.map((sec) => ({
+        ...sec,
+        lessons: [...sec.lessons],
+      }));
+
+      for (let i = 0; i < workingSections.length; i++) {
+        const sec = workingSections[i];
+        const editedTitle = (editingSectionTitles[sec.maChuongHoc] ?? "").trim();
+        if (editedTitle && editedTitle !== sec.tenChuong) {
+          const updatedSec = await updateSectionApi(sec.maChuongHoc, {
+            tenChuong: editedTitle,
+          });
+          workingSections[i] = {
+            ...sec,
+            tenChuong: updatedSec?.tenChuong ?? editedTitle,
+          };
+        }
+      }
+
+      const pendingSectionTitles = [
+        newSectionTitle.trim(),
+        bottomSectionTitle.trim(),
+      ].filter(Boolean);
+
+      for (const pendingTitle of pendingSectionTitles) {
+        const nextOrder =
+          workingSections.reduce(
+            (max, sec) => Math.max(max, sec.thuTu || 0),
+            0,
+          ) + 1;
+        const createdSec = await createCourseSection(courseId, {
+          tenChuong: pendingTitle,
+          thuTu: nextOrder,
+        });
+        workingSections.push({ ...createdSec, lessons: [] });
+        setEditingSectionTitles((prev) => ({
+          ...prev,
+          [createdSec.maChuongHoc]: createdSec.tenChuong,
+        }));
+      }
+      if (newSectionTitle.trim()) setNewSectionTitle("");
+      if (bottomSectionTitle.trim()) setBottomSectionTitle("");
+
+      // 3. Lưu các bài học đã chỉnh sửa & tạo bài học đang nhập dở
+      setSaveStatusText("Đang lưu các bài học...");
+      const videoUploadQueue: Array<{
+        lessonId: number;
+        title: string;
+        file: File;
+        durationSeconds?: number;
+      }> = [];
+
+      for (let sIdx = 0; sIdx < workingSections.length; sIdx++) {
+        const sec = workingSections[sIdx];
+        const updatedLessons: BackendLesson[] = [];
+
+        for (const lesson of sec.lessons) {
+          const draft = getLessonEditDraft(lesson);
+          const trimmedLessonTitle = draft.tenBaiHoc.trim();
+          const nextDuration = Math.max(
+            0,
+            Math.floor(Number(draft.thoiLuongGiay) || 0),
+          );
+          const isModified =
+            trimmedLessonTitle !== lesson.tenBaiHoc ||
+            draft.loaiBaiHoc !== lesson.loaiBaiHoc ||
+            nextDuration !== (lesson.thoiLuongGiay ?? 0) ||
+            draft.laBaiHocXemThu !== Boolean(lesson.laBaiHocXemThu) ||
+            (draft.loaiBaiHoc === "TaiLieu" &&
+              draft.duongDanNoiDung.trim() !==
+                (lesson.duongDanNoiDung ?? "")) ||
+            (draft.loaiBaiHoc === "VanBan" &&
+              draft.noiDungVanBan.trim() !== (lesson.noiDungVanBan ?? ""));
+
+          let finalLesson = lesson;
+          if (isModified) {
+            const lessonPayload: Parameters<typeof updateLessonApi>[1] = {
+              tenBaiHoc: trimmedLessonTitle,
+              thoiLuongGiay: nextDuration,
+              laBaiHocXemThu: draft.laBaiHocXemThu,
+            };
+            if (draft.loaiBaiHoc !== lesson.loaiBaiHoc) {
+              lessonPayload.loaiBaiHoc = draft.loaiBaiHoc;
+            }
+            if (draft.loaiBaiHoc === "TaiLieu" && draft.duongDanNoiDung.trim()) {
+              lessonPayload.duongDanNoiDung = draft.duongDanNoiDung.trim();
+            }
+            if (draft.loaiBaiHoc === "VanBan" && draft.noiDungVanBan.trim()) {
+              lessonPayload.noiDungVanBan = draft.noiDungVanBan.trim();
+            }
+
+            let updatedLesson: BackendLesson | undefined;
+            try {
+              updatedLesson = await updateLessonApi(
+                lesson.maBaiHoc,
+                lessonPayload,
+              );
+            } catch (firstErr) {
+              if (
+                firstErr instanceof ApiRequestError &&
+                firstErr.status === 400 &&
+                lessonPayload.loaiBaiHoc !== undefined
+              ) {
+                const { loaiBaiHoc: _omitted, ...fallbackPayload } =
+                  lessonPayload;
+                void _omitted;
+                updatedLesson = await updateLessonApi(
+                  lesson.maBaiHoc,
+                  fallbackPayload,
+                );
+              } else {
+                throw firstErr;
+              }
+            }
+
+            finalLesson =
+              updatedLesson && typeof updatedLesson === "object"
+                ? { ...lesson, ...updatedLesson }
+                : {
+                    ...lesson,
+                    tenBaiHoc: trimmedLessonTitle,
+                    loaiBaiHoc: lessonPayload.loaiBaiHoc ?? lesson.loaiBaiHoc,
+                    thoiLuongGiay: nextDuration,
+                    laBaiHocXemThu: draft.laBaiHocXemThu,
+                    duongDanNoiDung:
+                      lessonPayload.duongDanNoiDung ?? lesson.duongDanNoiDung,
+                    noiDungVanBan:
+                      lessonPayload.noiDungVanBan ?? lesson.noiDungVanBan,
+                  };
+          }
+
+          updatedLessons.push(finalLesson);
+
+          const pendingVideo = pendingLessonVideos[finalLesson.maBaiHoc];
+          if (pendingVideo && draft.loaiBaiHoc === "Video") {
+            videoUploadQueue.push({
+              lessonId: finalLesson.maBaiHoc,
+              title: finalLesson.tenBaiHoc,
+              file: pendingVideo,
+              durationSeconds:
+                nextDuration > 0
+                  ? nextDuration
+                  : (finalLesson.thoiLuongGiay ?? undefined),
+            });
+          }
+        }
+
+        // Tạo bài học mới nếu giảng viên đã nhập dở ở khung dưới chương
+        const newDraft = newLessonForms[sec.maChuongHoc];
+        const newDraftTitle =
+          newDraft?.tenBaiHoc.trim() ||
+          (newDraft?.videoFile
+            ? newDraft.videoFile.name.replace(/\.[^/.]+$/, "")
+            : "");
+
+        if (newDraft && (newDraftTitle || newDraft.videoFile)) {
+          const newDuration = Math.max(
+            0,
+            Math.floor(Number(newDraft.thoiLuongGiay) || 0),
+          );
+          const createdLesson = await createSectionLesson(sec.maChuongHoc, {
+            tenBaiHoc: newDraftTitle || `Bài ${updatedLessons.length + 1}`,
+            loaiBaiHoc: newDraft.loaiBaiHoc,
+            thuTu: updatedLessons.length + 1,
+            thoiLuongGiay: newDuration,
+            duongDanNoiDung: newDraft.duongDanNoiDung.trim() || undefined,
+            noiDungVanBan: newDraft.noiDungVanBan.trim() || undefined,
+            laBaiHocXemThu: newDraft.laBaiHocXemThu,
+            batBuocHoanThanh: true,
+          });
+          updatedLessons.push(createdLesson);
+
+          setEditingLessonDrafts((prev) => ({
+            ...prev,
+            [createdLesson.maBaiHoc]: {
+              tenBaiHoc: createdLesson.tenBaiHoc,
+              loaiBaiHoc: createdLesson.loaiBaiHoc,
+              thoiLuongGiay: String(createdLesson.thoiLuongGiay ?? 0),
+              duongDanNoiDung: createdLesson.duongDanNoiDung ?? "",
+              noiDungVanBan: createdLesson.noiDungVanBan ?? "",
+              laBaiHocXemThu: Boolean(createdLesson.laBaiHocXemThu),
+            },
+          }));
+          setNewLessonForms((prev) => ({
+            ...prev,
+            [sec.maChuongHoc]: {
+              tenBaiHoc: "",
+              loaiBaiHoc: "Video",
+              thoiLuongGiay: "300",
+              duongDanNoiDung: "",
+              noiDungVanBan: "",
+              laBaiHocXemThu: false,
+              videoFile: null,
+            },
+          }));
+
+          if (newDraft.loaiBaiHoc === "Video" && newDraft.videoFile) {
+            videoUploadQueue.push({
+              lessonId: createdLesson.maBaiHoc,
+              title: createdLesson.tenBaiHoc,
+              file: newDraft.videoFile,
+              durationSeconds: newDuration > 0 ? newDuration : undefined,
+            });
+          }
+        }
+
+        workingSections[sIdx] = { ...sec, lessons: updatedLessons };
+      }
+
+      setSections(workingSections);
+      setEditingLessonDrafts((prev) => {
+        const next = { ...prev };
+        workingSections.forEach((sec) => {
+          sec.lessons.forEach((lesson) => {
+            next[lesson.maBaiHoc] = {
+              tenBaiHoc: lesson.tenBaiHoc,
+              loaiBaiHoc: lesson.loaiBaiHoc,
+              thoiLuongGiay: String(lesson.thoiLuongGiay ?? 0),
+              duongDanNoiDung: lesson.duongDanNoiDung ?? "",
+              noiDungVanBan: lesson.noiDungVanBan ?? "",
+              laBaiHocXemThu: Boolean(lesson.laBaiHocXemThu),
+            };
+          });
+        });
+        return next;
+      });
+
+      // 4. Upload toàn bộ video bài học đang chờ
+      const failedVideoTitles: string[] = [];
+      for (let idx = 0; idx < videoUploadQueue.length; idx++) {
+        const item = videoUploadQueue[idx];
+        setSaveStatusText(
+          `Đang tải video ${idx + 1}/${videoUploadQueue.length}: ${item.title}...`,
+        );
+        const ok = await uploadQueuedLessonVideo(
+          item.lessonId,
+          item.file,
+          item.durationSeconds,
+        );
+        if (!ok) {
+          failedVideoTitles.push(item.title);
+        }
+      }
+
+      window.dispatchEvent(new Event(INSTRUCTOR_COURSES_EVENT));
+
+      if (failedVideoTitles.length > 0) {
+        setActionError(
+          `Đã lưu thông tin khóa học và bài học, nhưng tải video thất bại cho: ${failedVideoTitles.join(", ")}.`,
+        );
+      } else {
+        setToast(
+          videoUploadQueue.length > 0
+            ? `Đã lưu thay đổi khóa học và tải lên ${videoUploadQueue.length} video!`
+            : "Đã lưu tất cả thay đổi khóa học!",
+        );
+      }
+    } catch (err) {
+      setActionError(
+        getFriendlyApiErrorMessage(err, "Không thể lưu thay đổi khóa học."),
+      );
+    } finally {
+      setSaveStatusText("");
+      setIsSavingCourse(false);
     }
   };
 
@@ -1280,11 +1504,11 @@ export default function EditInstructorCoursePage() {
         </Alert>
       )}
 
-      <Stack spacing={4}>
+      <Stack component="form" onSubmit={handleSaveAllChanges} spacing={4}>
         {/* 1. Thông tin cơ bản khóa học */}
-        <Paper component="form" onSubmit={handleSaveCourse} sx={{ p: 3 }}>
+        <Paper sx={{ p: 3 }}>
           <Typography variant="h6" sx={{ fontWeight: 700 }} gutterBottom>
-            1. Thông tin khóa học (PUT /courses/{course.maKhoaHoc})
+            1. Thông tin khóa học
           </Typography>
           <Divider sx={{ mb: 3 }} />
 
@@ -1363,13 +1587,84 @@ export default function EditInstructorCoursePage() {
                 onChange={(e) => setGiaKhuyenMai(e.target.value)}
               />
               <TextField
-                label="URL ảnh bìa"
+                label="URL ảnh bìa (tùy chọn)"
                 fullWidth
                 value={anhBia}
                 onChange={(e) => setAnhBia(e.target.value)}
                 placeholder="https://..."
               />
             </Stack>
+
+            <Box>
+              <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>
+                Ảnh bìa khóa học từ máy
+              </Typography>
+              <Stack
+                direction={{ xs: "column", sm: "row" }}
+                spacing={2}
+                sx={{ alignItems: { sm: "center" } }}
+              >
+                <Button
+                  component="label"
+                  variant="outlined"
+                  startIcon={<CloudUploadIcon />}
+                  sx={{ textTransform: "none", fontWeight: 600 }}
+                >
+                  {localThumbnailPreview || anhBia.trim()
+                    ? "Đổi ảnh bìa từ máy"
+                    : "Chọn ảnh bìa từ máy"}
+                  <input
+                    type="file"
+                    hidden
+                    accept="image/*"
+                    onChange={(e) => {
+                      handleSelectThumbnailFile(e);
+                      e.target.value = "";
+                    }}
+                  />
+                </Button>
+                {(thumbnailFile || localThumbnailPreview || anhBia.trim()) && (
+                  <Stack
+                    direction="row"
+                    spacing={1}
+                    sx={{ alignItems: "center" }}
+                  >
+                    <Typography variant="body2" color="text.secondary">
+                      {thumbnailFile
+                        ? `${thumbnailFile.name} (chờ bấm "Lưu thay đổi" ở cuối trang)`
+                        : "Ảnh bìa hiện tại"}
+                    </Typography>
+                    <Button
+                      size="small"
+                      color="error"
+                      onClick={handleRemoveThumbnail}
+                      sx={{ textTransform: "none" }}
+                    >
+                      Xóa ảnh
+                    </Button>
+                  </Stack>
+                )}
+              </Stack>
+              {(localThumbnailPreview ||
+                anhBia.trim().startsWith("http://") ||
+                anhBia.trim().startsWith("https://") ||
+                anhBia.trim().startsWith("data:image/")) && (
+                <Box
+                  component="img"
+                  src={localThumbnailPreview || anhBia.trim()}
+                  alt="Xem trước ảnh bìa khóa học"
+                  sx={{
+                    mt: 2,
+                    width: "100%",
+                    maxWidth: 340,
+                    aspectRatio: "16 / 9",
+                    objectFit: "cover",
+                    borderRadius: 1,
+                    border: "1px solid #d1d7dc",
+                  }}
+                />
+              )}
+            </Box>
 
             <TextField
               label="Mô tả ngắn"
@@ -1385,22 +1680,158 @@ export default function EditInstructorCoursePage() {
               value={moTaChiTiet}
               onChange={(e) => setMoTaChiTiet(e.target.value)}
             />
+          </Stack>
+        </Paper>
 
-            <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
-              <Button
-                type="submit"
-                variant="contained"
-                startIcon={<SaveIcon />}
-                disabled={isSavingCourse}
-                sx={{ textTransform: "none", fontWeight: 700 }}
+        {/* 2. Mục tiêu, Yêu cầu & Đối tượng học viên */}
+        <Paper sx={{ p: 3 }}>
+          <Typography variant="h6" sx={{ fontWeight: 700 }} gutterBottom>
+            2. Mục tiêu, Yêu cầu & Đối tượng học viên
+          </Typography>
+          <Divider sx={{ mb: 3 }} />
+
+          <Stack spacing={3}>
+            <Box>
+              <Typography
+                variant="subtitle1"
+                sx={{ fontWeight: 700 }}
+                gutterBottom
               >
-                {isSavingCourse ? "Đang lưu..." : "Lưu thông tin khóa học"}
-              </Button>
+                Nội dung bài học (Học viên sẽ học được gì?)
+              </Typography>
+              <Stack spacing={1.5}>
+                {learningOutcomes.map((item, idx) => (
+                  <Stack key={`out-${idx}`} direction="row" spacing={1}>
+                    <TextField
+                      fullWidth
+                      size="small"
+                      placeholder="Ví dụ: Nắm vững các khái niệm cốt lõi và thực hành..."
+                      value={item}
+                      onChange={(e) => {
+                        const updated = [...learningOutcomes];
+                        updated[idx] = e.target.value;
+                        setLearningOutcomes(updated);
+                      }}
+                    />
+                    <IconButton
+                      color="error"
+                      onClick={() =>
+                        setLearningOutcomes((prev) =>
+                          prev.length === 1
+                            ? [""]
+                            : prev.filter((_, i) => i !== idx),
+                        )
+                      }
+                    >
+                      <DeleteIcon />
+                    </IconButton>
+                  </Stack>
+                ))}
+                <Button
+                  startIcon={<AddIcon />}
+                  onClick={() => setLearningOutcomes((prev) => [...prev, ""])}
+                  sx={{ alignSelf: "flex-start", textTransform: "none" }}
+                >
+                  Thêm nội dung học được
+                </Button>
+              </Stack>
+            </Box>
+
+            <Box>
+              <Typography
+                variant="subtitle1"
+                sx={{ fontWeight: 700 }}
+                gutterBottom
+              >
+                Yêu cầu đầu vào
+              </Typography>
+              <Stack spacing={1.5}>
+                {requirements.map((item, idx) => (
+                  <Stack key={`req-${idx}`} direction="row" spacing={1}>
+                    <TextField
+                      fullWidth
+                      size="small"
+                      placeholder="Ví dụ: Không cần kinh nghiệm trước (để trống nếu không có yêu cầu)"
+                      value={item}
+                      onChange={(e) => {
+                        const updated = [...requirements];
+                        updated[idx] = e.target.value;
+                        setRequirements(updated);
+                      }}
+                    />
+                    <IconButton
+                      color="error"
+                      onClick={() =>
+                        setRequirements((prev) =>
+                          prev.length === 1
+                            ? [""]
+                            : prev.filter((_, i) => i !== idx),
+                        )
+                      }
+                    >
+                      <DeleteIcon />
+                    </IconButton>
+                  </Stack>
+                ))}
+                <Button
+                  startIcon={<AddIcon />}
+                  onClick={() => setRequirements((prev) => [...prev, ""])}
+                  sx={{ alignSelf: "flex-start", textTransform: "none" }}
+                >
+                  Thêm yêu cầu
+                </Button>
+              </Stack>
+            </Box>
+
+            <Box>
+              <Typography
+                variant="subtitle1"
+                sx={{ fontWeight: 700 }}
+                gutterBottom
+              >
+                Đối tượng của khóa học này
+              </Typography>
+              <Stack spacing={1.5}>
+                {targetAudiences.map((item, idx) => (
+                  <Stack key={`aud-${idx}`} direction="row" spacing={1}>
+                    <TextField
+                      fullWidth
+                      size="small"
+                      placeholder="Ví dụ: Người mới bắt đầu muốn tìm hiểu từ con số 0"
+                      value={item}
+                      onChange={(e) => {
+                        const updated = [...targetAudiences];
+                        updated[idx] = e.target.value;
+                        setTargetAudiences(updated);
+                      }}
+                    />
+                    <IconButton
+                      color="error"
+                      onClick={() =>
+                        setTargetAudiences((prev) =>
+                          prev.length === 1
+                            ? [""]
+                            : prev.filter((_, i) => i !== idx),
+                        )
+                      }
+                    >
+                      <DeleteIcon />
+                    </IconButton>
+                  </Stack>
+                ))}
+                <Button
+                  startIcon={<AddIcon />}
+                  onClick={() => setTargetAudiences((prev) => [...prev, ""])}
+                  sx={{ alignSelf: "flex-start", textTransform: "none" }}
+                >
+                  Thêm đối tượng học viên
+                </Button>
+              </Stack>
             </Box>
           </Stack>
         </Paper>
 
-        {/* 2. Chương học & Bài giảng + VOD */}
+        {/* 3. Chương học & Bài giảng + VOD */}
         <Paper sx={{ p: 3 }}>
           <Stack
             direction={{ xs: "column", sm: "row" }}
@@ -1412,7 +1843,7 @@ export default function EditInstructorCoursePage() {
             }}
           >
             <Typography variant="h6" sx={{ fontWeight: 700 }}>
-              2. Chương học, Bài giảng & Upload Video Cloudflare R2
+              3. Chương học, Bài giảng & Upload Video Cloudflare R2
             </Typography>
             <Button
               size="small"
@@ -1484,17 +1915,6 @@ export default function EditInstructorCoursePage() {
                       }
                     />
                     <Stack direction="row" spacing={0.5}>
-                      <Tooltip title="Lưu tên chương">
-                        <IconButton
-                          size="small"
-                          color="primary"
-                          onClick={() =>
-                            void handleRenameSection(section.maChuongHoc)
-                          }
-                        >
-                          <SaveIcon fontSize="small" />
-                        </IconButton>
-                      </Tooltip>
                       <Tooltip title="Chuyển lên">
                         <span>
                           <IconButton
@@ -1544,18 +1964,23 @@ export default function EditInstructorCoursePage() {
                         undefined;
                       const progress = vodProgress[lesson.maBaiHoc];
                       const vodErr = vodErrors[lesson.maBaiHoc];
+                      const pendingVideo = pendingLessonVideos[lesson.maBaiHoc];
                       const hasExistingVideo = Boolean(
                         status === "READY" ||
                           status === "PROCESSING" ||
                           lesson.duongDanHLS ||
                           lesson.khoaVideoGoc ||
-                          localVideoPreviews[lesson.maBaiHoc],
+                          localVideoPreviews[lesson.maBaiHoc] ||
+                          pendingVideo,
                       );
                       const isLessonDirty =
+                        Boolean(pendingVideo) ||
                         editDraft.tenBaiHoc.trim() !== lesson.tenBaiHoc ||
                         editDraft.loaiBaiHoc !== lesson.loaiBaiHoc ||
                         Number(editDraft.thoiLuongGiay || 0) !==
                           (lesson.thoiLuongGiay ?? 0) ||
+                        editDraft.laBaiHocXemThu !==
+                          Boolean(lesson.laBaiHocXemThu) ||
                         (editDraft.loaiBaiHoc === "TaiLieu" &&
                           editDraft.duongDanNoiDung.trim() !==
                             (lesson.duongDanNoiDung ?? "")) ||
@@ -1582,7 +2007,7 @@ export default function EditInstructorCoursePage() {
                               >
                                 Bài #{lesson.maBaiHoc} · Thứ tự {lesson.thuTu}
                               </Typography>
-                              {lesson.laBaiHocXemThu && (
+                              {editDraft.laBaiHocXemThu && (
                                 <Chip
                                   size="small"
                                   color="info"
@@ -1599,6 +2024,20 @@ export default function EditInstructorCoursePage() {
                                       : status === "FAILED"
                                         ? "error"
                                         : "warning"
+                                  }
+                                />
+                              )}
+                              {pendingVideo && (
+                                <Chip
+                                  size="small"
+                                  color="secondary"
+                                  label={`Video mới: ${pendingVideo.name}`}
+                                  onDelete={() =>
+                                    setPendingLessonVideos((prev) => {
+                                      const next = { ...prev };
+                                      delete next[lesson.maBaiHoc];
+                                      return next;
+                                    })
                                   }
                                 />
                               )}
@@ -1669,23 +2108,6 @@ export default function EditInstructorCoursePage() {
                                   }))
                                 }
                               />
-                              <Button
-                                size="small"
-                                variant={isLessonDirty ? "contained" : "outlined"}
-                                startIcon={<SaveIcon fontSize="small" />}
-                                disabled={savingLessonId === lesson.maBaiHoc}
-                                onClick={() =>
-                                  void handleSaveLesson(
-                                    section.maChuongHoc,
-                                    lesson,
-                                  )
-                                }
-                                sx={{ textTransform: "none", whiteSpace: "nowrap" }}
-                              >
-                                {savingLessonId === lesson.maBaiHoc
-                                  ? "Đang lưu..."
-                                  : "Lưu bài học"}
-                              </Button>
                             </Stack>
 
                             {editDraft.loaiBaiHoc === "VanBan" && (
@@ -1746,12 +2168,15 @@ export default function EditInstructorCoursePage() {
                                   control={
                                     <Checkbox
                                       size="small"
-                                      checked={Boolean(lesson.laBaiHocXemThu)}
-                                      onChange={() =>
-                                        void handleTogglePreviewLesson(
-                                          section.maChuongHoc,
-                                          lesson,
-                                        )
+                                      checked={editDraft.laBaiHocXemThu}
+                                      onChange={(e) =>
+                                        setEditingLessonDrafts((prev) => ({
+                                          ...prev,
+                                          [lesson.maBaiHoc]: {
+                                            ...editDraft,
+                                            laBaiHocXemThu: e.target.checked,
+                                          },
+                                        }))
                                       }
                                     />
                                   }
@@ -1773,7 +2198,7 @@ export default function EditInstructorCoursePage() {
                                     >
                                       {hasExistingVideo
                                         ? "Đổi video MP4"
-                                        : "Upload MP4 lên R2"}
+                                        : "Chọn video MP4"}
                                       <input
                                         type="file"
                                         hidden
@@ -1781,8 +2206,7 @@ export default function EditInstructorCoursePage() {
                                         onChange={(e) => {
                                           const file = e.target.files?.[0];
                                           if (file) {
-                                            void handleUploadLessonVideo(
-                                              section.maChuongHoc,
+                                            handleStageLessonVideo(
                                               lesson,
                                               file,
                                             );
@@ -2115,10 +2539,8 @@ export default function EditInstructorCoursePage() {
                             sx={{ textTransform: "none", fontWeight: 700 }}
                           >
                             {creatingLessonSectionId === section.maChuongHoc
-                              ? "Đang tạo..."
-                              : lessonDraft.videoFile
-                                ? "Tạo bài học & Upload video"
-                                : "Tạo bài học"}
+                              ? "Đang thêm..."
+                              : "Thêm bài học"}
                           </Button>
                         </Stack>
                       </Stack>
@@ -2160,6 +2582,50 @@ export default function EditInstructorCoursePage() {
                 </Button>
               </Stack>
             </Paper>
+          </Stack>
+        </Paper>
+
+        {saveStatusText && (
+          <Alert severity="info">{saveStatusText}</Alert>
+        )}
+
+        <Paper
+          sx={{
+            p: 2.5,
+            display: "flex",
+            flexDirection: { xs: "column", sm: "row" },
+            gap: 2,
+            justifyContent: "space-between",
+            alignItems: { xs: "stretch", sm: "center" },
+          }}
+        >
+          <Typography variant="body2" color="text.secondary">
+            Bấm &quot;Lưu thay đổi&quot; để cập nhật thông tin khóa học, ảnh bìa, chương, bài học và tải lên tất cả video đã chọn.
+          </Typography>
+          <Stack
+            direction="row"
+            spacing={1.5}
+            sx={{ justifyContent: "flex-end", flexShrink: 0 }}
+          >
+            <Button
+              component={Link}
+              href="/instructor/courses"
+              variant="outlined"
+              disabled={isSavingCourse}
+              sx={{ textTransform: "none" }}
+            >
+              Hủy
+            </Button>
+            <Button
+              type="submit"
+              variant="contained"
+              size="large"
+              startIcon={<SaveIcon />}
+              disabled={isSavingCourse}
+              sx={{ textTransform: "none", fontWeight: 700 }}
+            >
+              {isSavingCourse ? "Đang lưu..." : "Lưu thay đổi"}
+            </Button>
           </Stack>
         </Paper>
       </Stack>

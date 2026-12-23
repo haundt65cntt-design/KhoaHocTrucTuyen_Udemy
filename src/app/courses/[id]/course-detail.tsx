@@ -312,17 +312,19 @@ export default function CourseDetail({
       <main className={styles.main}>
         <div className={styles.contentLayout}>
           <div className={styles.contentColumn}>
-            <section className={styles.contentSection}>
-              <h2>{t("courseOutcomes")}</h2>
-              <ul className={styles.outcomes}>
-                {details.outcomes.map((outcome) => (
-                  <li key={outcome}>
-                    <CheckCircleOutlineRoundedIcon aria-hidden="true" />
-                    <span>{outcome}</span>
-                  </li>
-                ))}
-              </ul>
-            </section>
+            {details.outcomes.length > 0 && (
+              <section className={styles.contentSection}>
+                <h2>{t("courseOutcomes")}</h2>
+                <ul className={styles.outcomes}>
+                  {details.outcomes.map((outcome, idx) => (
+                    <li key={`${outcome}-${idx}`}>
+                      <CheckCircleOutlineRoundedIcon aria-hidden="true" />
+                      <span>{outcome}</span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
 
             <section className={styles.contentSection}>
               <div className={styles.sectionHeading}>
@@ -448,14 +450,27 @@ export default function CourseDetail({
               </div>
             </section>
 
-            <section className={styles.contentSection}>
-              <h2>{t("courseRequirements")}</h2>
-              <ul className={styles.requirements}>
-                {details.requirements.map((requirement) => (
-                  <li key={requirement}>{requirement}</li>
-                ))}
-              </ul>
-            </section>
+            {details.requirements.length > 0 && (
+              <section className={styles.contentSection}>
+                <h2>{t("courseRequirements")}</h2>
+                <ul className={styles.requirements}>
+                  {details.requirements.map((requirement, idx) => (
+                    <li key={`${requirement}-${idx}`}>{requirement}</li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {details.targetAudiences && details.targetAudiences.length > 0 && (
+              <section className={styles.contentSection}>
+                <h2>Đối tượng của khóa học này</h2>
+                <ul className={styles.requirements}>
+                  {details.targetAudiences.map((audience, idx) => (
+                    <li key={`${audience}-${idx}`}>{audience}</li>
+                  ))}
+                </ul>
+              </section>
+            )}
 
             <section className={styles.contentSection}>
               <h2>{t("courseFullDescription")}</h2>

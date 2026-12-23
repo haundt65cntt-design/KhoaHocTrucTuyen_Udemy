@@ -37,6 +37,7 @@ import { useAuthSession } from "../../../../lib/use-auth-session";
 import {
   INSTRUCTOR_COURSES_EVENT,
   INSTRUCTOR_COURSES_KEY,
+  saveCourseExtraDetails,
   type StoredInstructorCourse,
 } from "../../../../lib/use-catalog-courses";
 import {
@@ -585,6 +586,20 @@ export default function CreateCoursePage() {
       }
       const courseId = createdCourse.maKhoaHoc;
 
+      saveCourseExtraDetails(courseId, {
+        learningOutcomes,
+        requirements,
+        targetAudiences,
+      });
+
+      if (thumbnailFile) {
+        await saveMedia(
+          `media:thumbnail:${courseId}`,
+          thumbnailFile,
+        ).catch(() => {});
+        window.dispatchEvent(new Event(INSTRUCTOR_COURSES_EVENT));
+      }
+
       let globalLessonOrder = 0;
 
       // Bước 2: Lặp qua từng chương, tạo section để lấy sectionId
@@ -682,13 +697,6 @@ export default function CreateCoursePage() {
             }
           }
         }
-      }
-
-      if (thumbnailFile) {
-        await saveMedia(
-          `media:thumbnail:${courseId}`,
-          thumbnailFile,
-        ).catch(() => {});
       }
 
       setSaveStatusText("Hoàn tất tạo khóa học! Đang chuyển trang...");
