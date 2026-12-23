@@ -74,6 +74,11 @@ export default function CourseDetail({
   const purchaseStatus = getCoursePurchaseStatus(store, course.id);
   const isPurchased = purchaseStatus === "approved";
   const isCourseOwnerOrAdmin = canAccessFullCourseContent(auth.user, course);
+  const isCourseCreator =
+    auth.status === "signed-in" &&
+    auth.user?.role === "GiangVien" &&
+    typeof course.ownerId === "number" &&
+    course.ownerId === auth.user.id;
   const hasFullLessonAccess = isPurchased || isCourseOwnerOrAdmin;
   const isInCart = store?.cartCourseIds.includes(course.id);
   const [loadingLessonId, setLoadingLessonId] = useState<string | null>(null);
@@ -224,6 +229,27 @@ export default function CourseDetail({
           <p className={styles.instructorLine}>
             {t("courseInstructor")}: <strong>{course.instructor}</strong>
           </p>
+          {isCourseCreator && (
+            <div style={{ marginTop: 14 }}>
+              <Link
+                href={`/instructor/courses/${course.id}/edit`}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                  padding: "8px 14px",
+                  borderRadius: 4,
+                  border: "1px solid rgba(255, 255, 255, 0.45)",
+                  color: "#ffffff",
+                  fontSize: 13,
+                  fontWeight: 700,
+                  textDecoration: "none",
+                }}
+              >
+                Chỉnh sửa khóa học
+              </Link>
+            </div>
+          )}
         </div>
       </section>
 

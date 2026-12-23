@@ -111,10 +111,14 @@ export default function InstructorCoursesPage() {
       categories = catList;
       backendCourses = myList;
     } catch (err) {
-      loadErr = getFriendlyApiErrorMessage(
+      const message = getFriendlyApiErrorMessage(
         err,
         "Không thể tải danh sách khóa học từ máy chủ.",
       );
+      loadErr =
+        message === "Failed to fetch"
+          ? "Không kết nối được máy chủ API (http://localhost:3001). Đang hiển thị các khóa học lưu cục bộ."
+          : message;
     }
 
     const catMap = new Map(
