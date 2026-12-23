@@ -3,6 +3,19 @@
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import CheckCircleRoundedIcon from "@mui/icons-material/CheckCircleRounded";
+import StarRoundedIcon from "@mui/icons-material/StarRounded";
+import {
+  Alert,
+  Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  Rating,
+  Stack,
+  TextField,
+  Typography,
+} from "@mui/material";
 import HlsVideoPlayer from "../../../components/hls-video-player";
 import { useLanguage } from "../../../i18n/language-provider";
 import { getCourseLessons } from "../../../lib/course-lessons";
@@ -16,7 +29,14 @@ import { useAuthSession } from "../../../lib/use-auth-session";
 import { canAccessFullCourseContent } from "../../../lib/use-catalog-courses";
 import { useStudentStore } from "../../../lib/use-student-store";
 import type { Course, CourseDetails } from "../../../lib/course-catalog";
-import { ApiRequestError } from "../../../services/api";
+import { ApiRequestError, getFriendlyApiErrorMessage } from "../../../services/api";
+import {
+  createCourseReviewApi,
+  deleteReviewApi,
+  getCourseReviewsApi,
+  updateReviewApi,
+  type BackendCourseReview,
+} from "../../../services/reviews-api";
 import {
   getLessonPlayback,
   resolvePlaybackManifestUrl,
@@ -132,6 +152,116 @@ export default function CourseLearning({
   const isAuthorOrAdmin = canAccessFullCourseContent(auth.user, course);
   const hasFullLessonAccess = isEnrolled || isAuthorOrAdmin;
   const isInstructorPreviewMode = isAuthorOrAdmin && !isEnrolled;
+
+  const [reviewDialogOpen, setReviewDialogOpen] = useState(false);
+  const [myCourseReview, setMyCourseReview] =
+    useState<BackendCourseReview | null>(null);
+  const [reviewRating, setReviewRating] = useState<number>(5);
+  const [reviewComment, setReviewComment] = useState("");
+  const [reviewSubmitting, setReviewSubmitting] = useState(false);
+  const [reviewError, setReviewError] = useState("");
+  const [reviewSuccess, setReviewSuccess] = useState("");
+
+  useEffect(() => {
+    if (auth.status !== "signed-in" || !auth.user) return;
+    let active = true;
+    const currentUserId = auth.user.id;
+    getCourseReviewsApi(course.id)
+      .then((list) => {
+        if (!active) return;
+        const found =
+          list.find((item) => item.maNguoiDung === currentUserId) ?? null;
+        setMyCourseReview(found);
+        if (found) {
+          setReviewRating(found.soSao);
+          setReviewComment(found.binhLuan ?? "");
+        }
+      })
+      .catch(() => {
+        // Bỏ qua nếu chưa tải được danh sách đánh giá
+      });
+    return () => {
+      active = false;
+    };
+  }, [auth.status, auth.user, course.id]);
+
+  const handleOpenReviewDialog = () => {
+    setReviewError("");
+    setReviewSuccess("");
+    if (myCourseReview) {
+      setReviewRating(myCourseReview.soSao);
+      setReviewComment(myCourseReview.binhLuan ?? "");
+    } else {
+      setReviewRating(5);
+      setReviewComment("");
+    }
+    setReviewDialogOpen(true);
+  };
+
+  const handleSaveLearningReview = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!auth.user) return;
+    if (!Number.isInteger(reviewRating) || reviewRating < 1 || reviewRating > 5) {
+      setReviewError("Vui lòng chọn số sao từ 1 đến 5.");
+      return;
+    }
+    const trimmed = reviewComment.trim();
+    if (trimmed.length > 1000) {
+      setReviewError("Bình luận tối đa 1000 ký tự.");
+      return;
+    }
+    setReviewSubmitting(true);
+    setReviewError("");
+    setReviewSuccess("");
+    try {
+      const saved = myCourseReview
+        ? await updateReviewApi(myCourseReview.maDanhGia, {
+            soSao: reviewRating,
+            binhLuan: trimmed,
+          })
+        : await createCourseReviewApi(course.id, {
+            soSao: reviewRating,
+            binhLuan: trimmed || undefined,
+          });
+      setMyCourseReview(saved);
+      setReviewSuccess(
+        myCourseReview
+          ? "Đã cập nhật đánh giá khóa học."
+          : "Đã gửi đánh giá khóa học thành công.",
+      );
+      setReviewDialogOpen(false);
+    } catch (err) {
+      setReviewError(
+        getFriendlyApiErrorMessage(err, "Không thể lưu đánh giá khóa học."),
+      );
+    } finally {
+      setReviewSubmitting(false);
+    }
+  };
+
+  const handleDeleteLearningReview = async () => {
+    if (!myCourseReview) return;
+    if (!window.confirm("Bạn có chắc muốn xóa đánh giá của mình không?")) {
+      return;
+    }
+    setReviewSubmitting(true);
+    setReviewError("");
+    setReviewSuccess("");
+    try {
+      await deleteReviewApi(myCourseReview.maDanhGia);
+      setMyCourseReview(null);
+      setReviewRating(5);
+      setReviewComment("");
+      setReviewSuccess("Đã xóa đánh giá khóa học.");
+      setReviewDialogOpen(false);
+    } catch (err) {
+      setReviewError(
+        getFriendlyApiErrorMessage(err, "Không thể xóa đánh giá khóa học."),
+      );
+    } finally {
+      setReviewSubmitting(false);
+    }
+  };
   const hasPreviewLesson = lessons.some((lesson) => lesson.isPreview);
   const defaultLessonId = hasFullLessonAccess
     ? progress?.activeLessonId &&
@@ -424,6 +554,26 @@ export default function CourseLearning({
             <p className={styles.progressText}>
               Đã hoàn thành {completedCount} / {lessons.length} bài · {percent}%
             </p>
+            {auth.status === "signed-in" && auth.user?.role === "HocVien" && (
+              <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", marginTop: 8, marginBottom: 8 }}>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  startIcon={<StarRoundedIcon sx={{ color: "#b4690e" }} />}
+                  onClick={handleOpenReviewDialog}
+                  sx={{ textTransform: "none", fontWeight: 700 }}
+                >
+                  {myCourseReview
+                    ? `Sửa đánh giá của bạn (${myCourseReview.soSao}/5 ★)`
+                    : "Đánh giá khóa học"}
+                </Button>
+                {reviewSuccess && (
+                  <Typography variant="caption" color="success.main" sx={{ fontWeight: 600 }}>
+                    {reviewSuccess}
+                  </Typography>
+                )}
+              </div>
+            )}
           </>
         )}
 
@@ -643,6 +793,80 @@ export default function CourseLearning({
           </section>
         ))}
       </aside>
+
+      <Dialog
+        open={reviewDialogOpen}
+        onClose={() => !reviewSubmitting && setReviewDialogOpen(false)}
+        maxWidth="sm"
+        fullWidth
+      >
+        <form onSubmit={(e) => void handleSaveLearningReview(e)}>
+          <DialogTitle>
+            {myCourseReview ? "Cập nhật đánh giá khóa học" : "Đánh giá khóa học"}
+          </DialogTitle>
+          <DialogContent dividers>
+            <Stack spacing={2}>
+              {reviewError && <Alert severity="error">{reviewError}</Alert>}
+              <div>
+                <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>
+                  Chọn số sao (1 - 5)
+                </Typography>
+                <Rating
+                  value={reviewRating}
+                  onChange={(_, nextVal) => {
+                    if (nextVal) setReviewRating(nextVal);
+                  }}
+                  size="large"
+                />
+              </div>
+              <TextField
+                label={`Nhận xét (${reviewComment.length}/1000)`}
+                multiline
+                rows={4}
+                value={reviewComment}
+                onChange={(e) => setReviewComment(e.target.value.slice(0, 1000))}
+                placeholder="Chia sẻ trải nghiệm của bạn sau khi học khóa học này..."
+                fullWidth
+              />
+            </Stack>
+          </DialogContent>
+          <DialogActions sx={{ px: 3, py: 2, justifyContent: "space-between" }}>
+            <div>
+              {myCourseReview && (
+                <Button
+                  color="error"
+                  onClick={() => void handleDeleteLearningReview()}
+                  disabled={reviewSubmitting}
+                  sx={{ textTransform: "none" }}
+                >
+                  Xóa đánh giá
+                </Button>
+              )}
+            </div>
+            <Stack direction="row" spacing={1}>
+              <Button
+                onClick={() => setReviewDialogOpen(false)}
+                disabled={reviewSubmitting}
+                sx={{ textTransform: "none" }}
+              >
+                Hủy
+              </Button>
+              <Button
+                type="submit"
+                variant="contained"
+                disabled={reviewSubmitting}
+                sx={{ textTransform: "none", fontWeight: 700 }}
+              >
+                {reviewSubmitting
+                  ? "Đang lưu..."
+                  : myCourseReview
+                    ? "Lưu thay đổi"
+                    : "Gửi đánh giá"}
+              </Button>
+            </Stack>
+          </DialogActions>
+        </form>
+      </Dialog>
     </div>
   );
 }

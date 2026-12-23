@@ -1,11 +1,18 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Alert,
+  Avatar,
   Box,
   Button,
   Chip,
+  CircularProgress,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogContentText,
+  DialogTitle,
   MenuItem,
   Paper,
   Rating,
@@ -21,90 +28,179 @@ import {
   Typography,
 } from "@mui/material";
 import {
+  DeleteOutlined as DeleteIcon,
+  Refresh as RefreshIcon,
   Search as SearchIcon,
-  Visibility as ShowIcon,
-  VisibilityOff as HideIcon,
 } from "@mui/icons-material";
 import { AdminPageHeader } from "../../../components/admin-page-header";
+import { formatDateTimeVi } from "../../../lib/admin-helpers";
+import { getFriendlyApiErrorMessage } from "../../../services/api";
 import {
-  formatDateTimeVi,
-  mergeReviewsWithStudentStore,
-  REVIEW_STATUS_META,
-} from "../../../lib/admin-helpers";
+  getPublicCourses,
+  type BackendCourseListItem,
+} from "../../../services/courses-api";
 import {
-  toggleReviewVisibility,
-  type AdminReviewRecord,
-  type AdminReviewStatus,
-} from "../../../lib/admin-store";
-import { useAdminStore } from "../../../lib/use-admin-store";
-import { useStudentStore } from "../../../lib/use-student-store";
+  adminDeleteReviewApi,
+  getCourseReviewsApi,
+  type BackendCourseReview,
+} from "../../../services/reviews-api";
+
+type AdminReviewRow = BackendCourseReview & {
+  tenKhoaHoc: string;
+};
 
 export default function AdminReviewsPage() {
-  const { store, error } = useAdminStore();
-  const { store: studentStore } = useStudentStore();
+  const [courses, setCourses] = useState<BackendCourseListItem[]>([]);
+  const [reviews, setReviews] = useState<AdminReviewRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
   const [searchTerm, setSearchTerm] = useState("");
-  const [statusFilter, setStatusFilter] = useState<AdminReviewStatus | "ALL">(
-    "ALL",
-  );
+  const [courseFilter, setCourseFilter] = useState<string>("ALL");
   const [starFilter, setStarFilter] = useState<string>("ALL");
+
+  const [deleteTarget, setDeleteTarget] = useState<AdminReviewRow | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
-  const allReviews = useMemo(() => {
-    if (!store) return [];
-    return mergeReviewsWithStudentStore(store.reviews, studentStore);
-  }, [store, studentStore]);
+  const fetchReviewsPayload = useCallback(async () => {
+    const courseRes = await getPublicCourses(1, 50);
+    const courseList = courseRes.items;
+    const perCourse = await Promise.all(
+      courseList.map(async (course) => {
+        try {
+          const list = await getCourseReviewsApi(course.id);
+          return list.map((rev) => ({
+            ...rev,
+            tenKhoaHoc: course.title,
+          }));
+        } catch {
+          return [] as AdminReviewRow[];
+        }
+      }),
+    );
+
+    const merged = perCourse
+      .flat()
+      .sort(
+        (a, b) =>
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+      );
+
+    return { courseList, merged };
+  }, []);
+
+  const loadAllReviews = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const { courseList, merged } = await fetchReviewsPayload();
+      setCourses(courseList);
+      setReviews(merged);
+    } catch (err) {
+      setError(
+        getFriendlyApiErrorMessage(err, "Không thể tải danh sách đánh giá."),
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [fetchReviewsPayload]);
+
+  useEffect(() => {
+    let active = true;
+    fetchReviewsPayload()
+      .then(({ courseList, merged }) => {
+        if (!active) return;
+        setCourses(courseList);
+        setReviews(merged);
+        setError(null);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setError(
+          getFriendlyApiErrorMessage(err, "Không thể tải danh sách đánh giá."),
+        );
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [fetchReviewsPayload]);
 
   const filteredReviews = useMemo(() => {
     const normalized = searchTerm.trim().toLowerCase();
-    return allReviews.filter((rev) => {
-      const matchesStatus =
-        statusFilter === "ALL" || rev.trangThai === statusFilter;
+    return reviews.filter((rev) => {
+      const matchesCourse =
+        courseFilter === "ALL" || String(rev.maKhoaHoc) === courseFilter;
       const matchesStar =
         starFilter === "ALL" || String(rev.soSao) === starFilter;
+      const authorName = (rev.nguoiDung?.hoTen ?? "").toLowerCase();
+      const comment = (rev.binhLuan ?? "").toLowerCase();
+      const courseName = rev.tenKhoaHoc.toLowerCase();
       const matchesQuery =
         !normalized ||
-        rev.tenKhoaHoc.toLowerCase().includes(normalized) ||
-        rev.tenHocVien.toLowerCase().includes(normalized) ||
-        rev.binhLuan.toLowerCase().includes(normalized);
-      return matchesStatus && matchesStar && matchesQuery;
+        courseName.includes(normalized) ||
+        authorName.includes(normalized) ||
+        comment.includes(normalized);
+      return matchesCourse && matchesStar && matchesQuery;
     });
-  }, [allReviews, searchTerm, statusFilter, starFilter]);
+  }, [reviews, searchTerm, courseFilter, starFilter]);
 
-  const handleToggle = (review: AdminReviewRecord) => {
-    const nextStatus: AdminReviewStatus =
-      review.trangThai === "HienThi" ? "An" : "HienThi";
-    toggleReviewVisibility(review.id, nextStatus, review);
-    setToast(
-      nextStatus === "An"
-        ? `Đã ẩn đánh giá của ${review.tenHocVien}.`
-        : `Đã hiển thị lại đánh giá của ${review.tenHocVien}.`,
-    );
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setError(null);
+    try {
+      await adminDeleteReviewApi(deleteTarget.maDanhGia);
+      setReviews((prev) =>
+        prev.filter((item) => item.maDanhGia !== deleteTarget.maDanhGia),
+      );
+      setToast(
+        `Đã xóa đánh giá #${deleteTarget.maDanhGia} của ${deleteTarget.nguoiDung?.hoTen || "học viên"}.`,
+      );
+      setDeleteTarget(null);
+    } catch (err) {
+      setError(
+        getFriendlyApiErrorMessage(err, "Không thể xóa đánh giá vi phạm."),
+      );
+    } finally {
+      setDeleting(false);
+    }
   };
-
-  if (error) return <Alert severity="error">{error}</Alert>;
-  if (!store) return null;
-
-  const visibleCount = allReviews.filter(
-    (r) => r.trangThai === "HienThi",
-  ).length;
-  const hiddenCount = allReviews.filter((r) => r.trangThai === "An").length;
 
   return (
     <Box>
       <AdminPageHeader
         title="Quản lý đánh giá"
-        subtitle="Kiểm soát bình luận, đánh giá sao từ học viên; ẩn nội dung spam hoặc hiển thị lại đánh giá hợp lệ."
+        subtitle="Theo dõi đánh giá học viên từ Backend API và xóa các đánh giá vi phạm."
         action={
-          <Stack direction="row" spacing={1}>
+          <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
             <Chip
-              label={`Hiển thị: ${visibleCount}`}
+              label={`Đang hiển thị: ${reviews.length}`}
               color="success"
               variant="outlined"
             />
-            <Chip label={`Đã ẩn: ${hiddenCount}`} variant="outlined" />
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={<RefreshIcon />}
+              onClick={() => void loadAllReviews()}
+              disabled={loading}
+              sx={{ textTransform: "none", fontWeight: 600 }}
+            >
+              Làm mới
+            </Button>
           </Stack>
         }
       />
+
+      {error && (
+        <Alert severity="error" sx={{ mb: 2 }}>
+          {error}
+        </Alert>
+      )}
 
       <Paper
         elevation={0}
@@ -120,7 +216,7 @@ export default function AdminReviewsPage() {
           <TextField
             fullWidth
             size="small"
-            placeholder="Tìm theo nội dung bình luận, khóa học hoặc học viên..."
+            placeholder="Tìm theo nội dung bình luận, khóa học hoặc tên học viên..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             slotProps={{
@@ -134,16 +230,17 @@ export default function AdminReviewsPage() {
           <TextField
             select
             size="small"
-            label="Trạng thái"
-            value={statusFilter}
-            onChange={(e) =>
-              setStatusFilter(e.target.value as AdminReviewStatus | "ALL")
-            }
-            sx={{ minWidth: 180 }}
+            label="Khóa học"
+            value={courseFilter}
+            onChange={(e) => setCourseFilter(e.target.value)}
+            sx={{ minWidth: 220 }}
           >
-            <MenuItem value="ALL">Tất cả trạng thái</MenuItem>
-            <MenuItem value="HienThi">Đang hiển thị</MenuItem>
-            <MenuItem value="An">Đã ẩn</MenuItem>
+            <MenuItem value="ALL">Tất cả khóa học</MenuItem>
+            {courses.map((course) => (
+              <MenuItem key={course.id} value={String(course.id)}>
+                {course.title}
+              </MenuItem>
+            ))}
           </TextField>
           <TextField
             select
@@ -151,7 +248,7 @@ export default function AdminReviewsPage() {
             label="Số sao"
             value={starFilter}
             onChange={(e) => setStarFilter(e.target.value)}
-            sx={{ minWidth: 150 }}
+            sx={{ minWidth: 140 }}
           >
             <MenuItem value="ALL">Tất cả sao</MenuItem>
             <MenuItem value="5">5 sao</MenuItem>
@@ -179,68 +276,69 @@ export default function AdminReviewsPage() {
               <TableCell sx={{ fontWeight: 700 }}>Khóa học</TableCell>
               <TableCell sx={{ fontWeight: 700 }}>Xếp hạng & Bình luận</TableCell>
               <TableCell sx={{ fontWeight: 700 }}>Ngày tạo</TableCell>
-              <TableCell sx={{ fontWeight: 700 }}>Trạng thái</TableCell>
               <TableCell align="right" sx={{ fontWeight: 700 }}>
                 Thao tác
               </TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
-            {filteredReviews.length > 0 ? (
+            {loading ? (
+              <TableRow>
+                <TableCell colSpan={5} align="center" sx={{ py: 5 }}>
+                  <CircularProgress size={28} />
+                </TableCell>
+              </TableRow>
+            ) : filteredReviews.length > 0 ? (
               filteredReviews.map((review) => {
-                const statusMeta = REVIEW_STATUS_META[review.trangThai];
-                const isHidden = review.trangThai === "An";
+                const authorName = review.nguoiDung?.hoTen || "Học viên";
                 return (
-                  <TableRow
-                    key={review.id}
-                    hover
-                    sx={{ opacity: isHidden ? 0.72 : 1 }}
-                  >
+                  <TableRow key={review.maDanhGia} hover>
                     <TableCell>
-                      <Typography variant="body2" sx={{ fontWeight: 700 }}>
-                        {review.tenHocVien}
-                      </Typography>
-                      <Typography variant="caption" color="text.secondary">
-                        {review.emailHocVien}
-                      </Typography>
+                      <Stack direction="row" spacing={1.25} sx={{ alignItems: "center" }}>
+                        <Avatar
+                          src={review.nguoiDung?.anhDaiDien || undefined}
+                          alt={authorName}
+                          sx={{ width: 32, height: 32, fontSize: 13 }}
+                        >
+                          {authorName[0]?.toUpperCase() || "H"}
+                        </Avatar>
+                        <Box>
+                          <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                            {authorName}
+                          </Typography>
+                          <Typography variant="caption" color="text.secondary">
+                            ID người dùng: #{review.maNguoiDung}
+                          </Typography>
+                        </Box>
+                      </Stack>
                     </TableCell>
                     <TableCell sx={{ maxWidth: 260 }}>
                       <Typography variant="body2" sx={{ fontWeight: 600 }}>
                         {review.tenKhoaHoc}
                       </Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        Mã khóa học: #{review.maKhoaHoc}
+                      </Typography>
                     </TableCell>
                     <TableCell sx={{ maxWidth: 380 }}>
                       <Rating value={review.soSao} readOnly size="small" />
                       <Typography variant="body2" sx={{ mt: 0.5 }}>
-                        {review.binhLuan}
+                        {review.binhLuan || "(Không có nhận xét)"}
                       </Typography>
                     </TableCell>
                     <TableCell sx={{ fontSize: 13, color: "#6a6f73" }}>
-                      {formatDateTimeVi(review.ngayTao)}
-                    </TableCell>
-                    <TableCell>
-                      <Chip
-                        label={statusMeta.label}
-                        color={statusMeta.color}
-                        size="small"
-                      />
+                      {formatDateTimeVi(review.createdAt)}
                     </TableCell>
                     <TableCell align="right">
                       <Button
                         size="small"
-                        variant={isHidden ? "contained" : "outlined"}
-                        color={isHidden ? "success" : "inherit"}
-                        startIcon={
-                          isHidden ? (
-                            <ShowIcon fontSize="small" />
-                          ) : (
-                            <HideIcon fontSize="small" />
-                          )
-                        }
-                        onClick={() => handleToggle(review)}
+                        variant="outlined"
+                        color="error"
+                        startIcon={<DeleteIcon fontSize="small" />}
+                        onClick={() => setDeleteTarget(review)}
                         sx={{ textTransform: "none", fontWeight: 600 }}
                       >
-                        {isHidden ? "Hiển thị lại" : "Ẩn đánh giá"}
+                        Xóa vi phạm
                       </Button>
                     </TableCell>
                   </TableRow>
@@ -248,7 +346,7 @@ export default function AdminReviewsPage() {
               })
             ) : (
               <TableRow>
-                <TableCell colSpan={6} align="center" sx={{ py: 5 }}>
+                <TableCell colSpan={5} align="center" sx={{ py: 5 }}>
                   <Typography color="text.secondary">
                     Không có đánh giá nào phù hợp bộ lọc.
                   </Typography>
@@ -258,6 +356,43 @@ export default function AdminReviewsPage() {
           </TableBody>
         </Table>
       </TableContainer>
+
+      <Dialog
+        open={Boolean(deleteTarget)}
+        onClose={() => !deleting && setDeleteTarget(null)}
+        maxWidth="xs"
+        fullWidth
+      >
+        <DialogTitle>Xác nhận xóa đánh giá vi phạm</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            Bạn có chắc muốn xóa vĩnh viễn đánh giá #{deleteTarget?.maDanhGia}{" "}
+            của{" "}
+            <strong>
+              {deleteTarget?.nguoiDung?.hoTen || "học viên"}
+            </strong>{" "}
+            cho khóa học <strong>{deleteTarget?.tenKhoaHoc}</strong>?
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button
+            onClick={() => setDeleteTarget(null)}
+            disabled={deleting}
+            sx={{ textTransform: "none" }}
+          >
+            Hủy
+          </Button>
+          <Button
+            onClick={() => void handleConfirmDelete()}
+            color="error"
+            variant="contained"
+            disabled={deleting}
+            sx={{ textTransform: "none" }}
+          >
+            {deleting ? "Đang xóa..." : "Xóa đánh giá"}
+          </Button>
+        </DialogActions>
+      </Dialog>
 
       <Snackbar
         open={Boolean(toast)}

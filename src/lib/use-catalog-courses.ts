@@ -29,6 +29,7 @@ import {
   type BackendLesson,
   type BackendSection,
 } from "../services/curriculum-api";
+import { getCourseReviewsApi } from "../services/reviews-api";
 
 export const INSTRUCTOR_COURSES_KEY = "instructor_created_courses";
 export const INSTRUCTOR_COURSES_EVENT = "instructor-courses-change";
@@ -306,8 +307,8 @@ export function mapBackendListItemToCourse(
     hasCustomThumbnail: Boolean(usableImage),
     instructor: item.instructor?.fullName || "Giảng viên Udemy",
     category,
-    rating: "4.8",
-    reviews: "120",
+    rating: "0.0",
+    reviews: "0",
     students: "1.200",
     studentCount: 1200,
     price:
@@ -359,8 +360,8 @@ export function mapBackendDetailToCatalog(
     hasCustomThumbnail: Boolean(usableImage),
     instructor: detail.giangVien?.hoTen || "Giảng viên Udemy",
     category: mappedCategory,
-    rating: "4.8",
-    reviews: "120",
+    rating: "0.0",
+    reviews: "0",
     students: "1.200",
     studentCount: 1200,
     price:
@@ -636,6 +637,9 @@ export function useCatalogCourses(): Course[] {
   const [backendRawCourses, setBackendRawCourses] = useState<
     BackendCourseListItem[]
   >([]);
+  const [backendReviewStats, setBackendReviewStats] = useState<
+    Map<number, { avg: number; count: number }>
+  >(() => new Map());
   const [refreshNonce, setRefreshNonce] = useState(0);
 
   useEffect(() => {
@@ -657,9 +661,42 @@ export function useCatalogCourses(): Course[] {
   useEffect(() => {
     let cancelled = false;
     getPublicCourses(1, 100)
-      .then((res) => {
+      .then(async (res) => {
         if (cancelled) return;
         setBackendRawCourses(res.items);
+        setBackendReviewStats(new Map());
+
+        const statsEntries = await Promise.all(
+          res.items.map(async (item) => {
+            try {
+              const reviews = await getCourseReviewsApi(item.id);
+              const count = reviews.length;
+              const avg =
+                count > 0
+                  ? reviews.reduce(
+                      (sum, review) => sum + Number(review.soSao || 0),
+                      0,
+                    ) / count
+                  : 0;
+              return { id: item.id, avg, count };
+            } catch {
+              return null;
+            }
+          }),
+        );
+        if (cancelled) return;
+        setBackendReviewStats(
+          new Map(
+            statsEntries
+              .filter(
+                (
+                  entry,
+                ): entry is { id: number; avg: number; count: number } =>
+                  entry !== null,
+              )
+              .map(({ id, avg, count }) => [id, { avg, count }]),
+          ),
+        );
       })
       .catch(() => {
         // Giữ danh sách mẫu nếu chưa kết nối được API công khai
@@ -727,9 +764,16 @@ export function useCatalogCourses(): Course[] {
   }, [backendRawCourses, refreshNonce, stored]);
 
   return useMemo(() => {
-    const backendCourses = backendRawCourses.map((item) =>
-      mapBackendListItemToCourse(item, resolvedThumbnails),
-    );
+    const backendCourses = backendRawCourses.map((item) => {
+      const course = mapBackendListItemToCourse(item, resolvedThumbnails);
+      const stats = backendReviewStats.get(item.id);
+      if (!stats) return course;
+      return {
+        ...course,
+        rating: stats.count > 0 ? stats.avg.toFixed(1) : "0.0",
+        reviews: String(stats.count),
+      };
+    });
     const customCourses = stored
       .map((item, index) => toCatalogCourse(item, index, resolvedThumbnails))
       .filter((item): item is Course => item !== null);
@@ -746,7 +790,7 @@ export function useCatalogCourses(): Course[] {
     }
 
     return Array.from(mergedById.values());
-  }, [backendRawCourses, resolvedThumbnails, stored]);
+  }, [backendRawCourses, backendReviewStats, resolvedThumbnails, stored]);
 }
 
 export function useLocalCatalogCourse(courseId: string): {
@@ -900,6 +944,7 @@ export function useResolvedCourse(courseId: string): {
     categories: BackendCategory[];
     sections: BackendSection[];
     lessonsBySection: Map<number, BackendLesson[]>;
+    instructorNameFallback: string;
   }>({
     courseId: "",
     ready: false,
@@ -907,6 +952,7 @@ export function useResolvedCourse(courseId: string): {
     categories: [],
     sections: [],
     lessonsBySection: new Map(),
+    instructorNameFallback: "",
   });
   const [backendThumbState, setBackendThumbState] = useState<{
     courseId: string;
@@ -992,6 +1038,7 @@ export function useResolvedCourse(courseId: string): {
             categories: [],
             sections: [],
             lessonsBySection: new Map(),
+            instructorNameFallback: "",
           });
           return;
         }
@@ -1016,6 +1063,20 @@ export function useResolvedCourse(courseId: string): {
         }
 
         if (cancelled) return;
+        let instructorNameFallback = detail.giangVien?.hoTen ?? "";
+        if (!instructorNameFallback) {
+          const publicList = await getPublicCourses(1, 50).catch(() => null);
+          const matchedPublic = publicList?.items.find(
+            (item) =>
+              item.id === detail.maKhoaHoc ||
+              item.instructor?.id === detail.maGiangVien,
+          );
+          if (matchedPublic?.instructor?.fullName) {
+            instructorNameFallback = matchedPublic.instructor.fullName;
+          }
+        }
+
+        if (cancelled) return;
         setBackendResult({
           courseId,
           ready: true,
@@ -1023,6 +1084,7 @@ export function useResolvedCourse(courseId: string): {
           categories,
           sections,
           lessonsBySection,
+          instructorNameFallback,
         });
       } catch {
         if (cancelled) return;
@@ -1033,6 +1095,7 @@ export function useResolvedCourse(courseId: string): {
           categories: [],
           sections: [],
           lessonsBySection: new Map(),
+          instructorNameFallback: "",
         });
       }
     };
@@ -1063,13 +1126,21 @@ export function useResolvedCourse(courseId: string): {
     if (backendResult.courseId !== courseId || !backendResult.detail) {
       return null;
     }
-    return mapBackendDetailToCatalog(
+    const mapped = mapBackendDetailToCatalog(
       backendResult.detail,
       backendResult.categories,
       backendResult.sections,
       backendResult.lessonsBySection,
       backendResolvedMedia,
     );
+    if (!backendResult.instructorNameFallback) return mapped;
+    return {
+      ...mapped,
+      course: {
+        ...mapped.course,
+        instructor: backendResult.instructorNameFallback,
+      },
+    };
   }, [backendResolvedMedia, backendResult, courseId]);
 
   if (local.course && local.details) {

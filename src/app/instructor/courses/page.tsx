@@ -285,9 +285,6 @@ export default function InstructorCoursesPage() {
           <Typography variant="h4" sx={{ fontWeight: "bold" }}>
             Quản lý Khóa học
           </Typography>
-          <Typography variant="body2" color="text.secondary">
-            Đồng bộ trực tiếp với API /courses/my: tạo mới, chỉnh sửa chương bài, tải video R2/HLS và gửi duyệt
-          </Typography>
         </Box>
         <Stack direction="row" spacing={1}>
           <Button

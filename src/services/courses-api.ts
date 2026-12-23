@@ -1,4 +1,12 @@
-import { apiRequest } from "./api";
+import { API_URL, ApiRequestError, apiRequest } from "./api";
+
+export type CourseSearchParams = {
+  keyword?: string;
+  maDanhMuc?: number;
+  trinhDo?: string;
+  page?: number;
+  limit?: number;
+};
 
 export type BackendCourseListItem = {
   id: number;
@@ -65,31 +73,79 @@ export type CreateCoursePayload = {
 
 export type UpdateCoursePayload = Partial<CreateCoursePayload>;
 
-export async function getPublicCourses(
-  page = 1,
-  limit = 12,
+export async function searchPublicCourses(
+  filters: CourseSearchParams = {},
 ): Promise<BackendCourseListResponse> {
-  const result = await apiRequest<BackendCourseListResponse | BackendCourseListItem[]>(
-    `/courses?page=${encodeURIComponent(String(page))}&limit=${encodeURIComponent(String(limit))}`,
-    {
-      method: "GET",
-      cache: "no-store",
-    },
-  );
+  const page = filters.page && filters.page > 0 ? Math.floor(filters.page) : 1;
+  const limit =
+    filters.limit && filters.limit > 0 ? Math.floor(filters.limit) : 12;
+
+  const queryParts: string[] = [];
+  if (filters.keyword?.trim()) {
+    queryParts.push(`keyword=${encodeURIComponent(filters.keyword.trim())}`);
+  }
+  if (
+    typeof filters.maDanhMuc === "number" &&
+    Number.isFinite(filters.maDanhMuc) &&
+    filters.maDanhMuc > 0
+  ) {
+    queryParts.push(`maDanhMuc=${encodeURIComponent(String(filters.maDanhMuc))}`);
+  }
+  if (filters.trinhDo?.trim()) {
+    queryParts.push(`trinhDo=${encodeURIComponent(filters.trinhDo.trim())}`);
+  }
+  queryParts.push(`page=${encodeURIComponent(String(page))}`);
+  queryParts.push(`limit=${encodeURIComponent(String(limit))}`);
+
+  const response = await fetch(`${API_URL}/courses?${queryParts.join("&")}`, {
+    method: "GET",
+    headers: { "Content-Type": "application/json" },
+    cache: "no-store",
+  });
+
+  let result: unknown = null;
+  try {
+    result = await response.json();
+  } catch {
+    result = null;
+  }
+
+  if (!response.ok) {
+    const rawMsg =
+      result && typeof result === "object" && "message" in result
+        ? (result as { message?: unknown }).message
+        : undefined;
+    const msg = Array.isArray(rawMsg)
+      ? rawMsg.filter((m): m is string => typeof m === "string").join("; ")
+      : typeof rawMsg === "string" && rawMsg
+        ? rawMsg
+        : "Không thể tải danh sách khóa học.";
+    throw new ApiRequestError(msg, response.status, result);
+  }
+
   if (Array.isArray(result)) {
     return {
-      items: result,
+      items: result as BackendCourseListItem[],
       total: result.length,
       page,
       limit,
     };
   }
+
+  const typed = result as Partial<BackendCourseListResponse> | null;
   return {
-    items: Array.isArray(result?.items) ? result.items : [],
-    total: typeof result?.total === "number" ? result.total : 0,
-    page: typeof result?.page === "number" ? result.page : page,
-    limit: typeof result?.limit === "number" ? result.limit : limit,
+    items: Array.isArray(typed?.items) ? typed.items : [],
+    total: typeof typed?.total === "number" ? typed.total : 0,
+    page: typeof typed?.page === "number" ? typed.page : page,
+    limit: typeof typed?.limit === "number" ? typed.limit : limit,
   };
+}
+
+export async function getPublicCourses(
+  page = 1,
+  limit = 12,
+): Promise<BackendCourseListResponse> {
+  return searchPublicCourses({ page, limit });
 }
 
 export async function getMyCourses(): Promise<BackendCourseDetail[]> {

@@ -598,3 +598,116 @@ export async function deleteAdminCouponApi(id: number | string): Promise<void> {
     },
   );
 }
+
+// 8. Báo cáo doanh thu & giao dịch Admin
+export type BackendRevenueReport = {
+  tongQuan: {
+    tongDoanhThuDonHang: number;
+    tongTienGiamGia: number;
+    tongDoanhThuThucThu: number;
+    tongTienHoanTra: number;
+    doanhThuRong: number;
+    hoaHongNenTang: number;
+    thuNhapGiangVien: number;
+    soDonHangThanhCong: number;
+    soDonHangDaHoanTien: number;
+    tongSoDonHangCoThanhToan: number;
+    tyLeHoaHongHienTai: number;
+  };
+  doanhThuTheoThoiGian: {
+    thoiGian: string;
+    soDonHang: number;
+    doanhThuGoc: number;
+    tienGiamGia: number;
+    doanhThuThucThu: number;
+  }[];
+  doanhThuTheoKhoaHoc: {
+    maKhoaHoc: number;
+    tenKhoaHoc: string;
+    anhBia: string | null;
+    soLuotMua: number;
+    doanhThuGoc: number;
+    tienGiamGia: number;
+    doanhThuThucThu: number;
+  }[];
+  doanhThuTheoGiangVien: {
+    maGiangVien: number;
+    hoTen: string;
+    email: string;
+    soKhoaHocBanRa: number;
+    doanhThuThucThu: number;
+    hoaHongNenTang: number;
+    thuNhapThucNhan: number;
+  }[];
+};
+
+export type BackendTransactionsReport = {
+  tongSoGiaoDich: number;
+  theoTrangThai: Record<
+    string,
+    {
+      soLuong: number;
+      tongTien: number;
+    }
+  >;
+  theoCongThanhToan: Record<
+    string,
+    {
+      soLuong: number;
+      tongTien: number;
+    }
+  >;
+};
+
+export async function getAdminRevenueReportApi(params?: {
+  tuNgay?: string;
+  denNgay?: string;
+  groupBy?: "day" | "month" | "year";
+}): Promise<BackendRevenueReport> {
+  const qs = new URLSearchParams({
+    groupBy: params?.groupBy ?? "month",
+  });
+  if (params?.tuNgay) qs.set("tuNgay", params.tuNgay);
+  if (params?.denNgay) qs.set("denNgay", params.denNgay);
+  return apiRequest<BackendRevenueReport>(
+    `/admin/reports/revenue?${qs.toString()}`,
+    {
+      method: "GET",
+      cache: "no-store",
+    },
+  );
+}
+
+export type AdminUsersSummaryResponse = {
+  tongNguoiDung: number;
+  tongHocVien: number;
+  tongGiangVien: number;
+  tongAdmin: number;
+};
+
+export async function getAdminUsersSummaryApi(): Promise<AdminUsersSummaryResponse> {
+  return apiRequest<AdminUsersSummaryResponse>(
+    "/admin/reports/users-summary",
+    {
+      method: "GET",
+      cache: "no-store",
+    },
+  );
+}
+
+export async function getAdminTransactionsReportApi(params?: {
+  tuNgay?: string;
+  denNgay?: string;
+}): Promise<BackendTransactionsReport> {
+  const qs = new URLSearchParams();
+  if (params?.tuNgay) qs.set("tuNgay", params.tuNgay);
+  if (params?.denNgay) qs.set("denNgay", params.denNgay);
+  const query = qs.toString();
+  return apiRequest<BackendTransactionsReport>(
+    `/admin/reports/transactions${query ? `?${query}` : ""}`,
+    {
+      method: "GET",
+      cache: "no-store",
+    },
+  );
+}
