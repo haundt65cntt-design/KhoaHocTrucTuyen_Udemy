@@ -44,6 +44,7 @@ export type CourseDetails = {
   description: string;
   outcomes: string[];
   requirements: string[];
+  targetAudiences?: string[];
   curriculum: CurriculumSection[];
   hasCertificate?: boolean;
   downloadableResources?: number;

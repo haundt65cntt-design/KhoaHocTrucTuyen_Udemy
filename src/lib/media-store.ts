@@ -68,3 +68,20 @@ export async function getMediaBlob(key: string): Promise<Blob | null> {
     database.close();
   }
 }
+
+export async function deleteMedia(key: string): Promise<void> {
+  const database = await openMediaDatabase();
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction(STORE_NAME, "readwrite");
+      transaction.objectStore(STORE_NAME).delete(key);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () =>
+        reject(transaction.error ?? new Error("Không thể xóa tệp đã lưu."));
+    });
+  } finally {
+    database.close();
+  }
+}
