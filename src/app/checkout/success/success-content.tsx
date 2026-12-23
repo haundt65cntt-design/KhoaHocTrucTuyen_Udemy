@@ -15,7 +15,7 @@ import {
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
 import { useLanguage } from "../../../i18n/language-provider";
-import { courses } from "../../../lib/course-catalog";
+import { useCatalogCourses } from "../../../lib/use-catalog-courses";
 import { useStudentStore } from "../../../lib/use-student-store";
 
 const formatPrice = (amount: number) =>
@@ -29,6 +29,7 @@ export default function CheckoutSuccessContent() {
   const searchParams = useSearchParams();
   const { t } = useLanguage();
   const { store } = useStudentStore();
+  const courses = useCatalogCourses();
 
   const orderId = searchParams.get("orderId") || "";
   const paymentIntent = searchParams.get("paymentIntent") || "";

@@ -10,46 +10,81 @@ import {
   Divider,
   FormControlLabel,
   Link as MuiLink,
+  Paper,
   Stack,
   TextField,
   Typography,
 } from "@mui/material";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AuthApiError, registerAuthRequest } from "../../../lib/auth-api";
+import {
+  AuthApiError,
+  getCurrentUser,
+  loginAuthRequest,
+  registerAuthRequest,
+} from "../../../lib/auth-api";
+import { useAuthSession } from "../../../lib/use-auth-session";
+import { getFriendlyApiErrorMessage } from "../../../services/api";
+import { becomeInstructor } from "../../../services/users-api";
 
 export default function InstructorRegisterPage() {
   const router = useRouter();
+  const auth = useAuthSession();
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [receiveTips, setReceiveTips] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const [successMsg, setSuccessMsg] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isUpgradingExisting, setIsUpgradingExisting] = useState(false);
 
   const messageForError = (error: unknown) => {
-    if (!(error instanceof AuthApiError)) {
-      return "Máy chủ gặp sự cố. Vui lòng thử lại.";
+    if (error instanceof AuthApiError) {
+      if (error.code === "EMAIL_ALREADY_REGISTERED") {
+        return "Email này đã được đăng ký.";
+      }
+      if (error.code === "VALIDATION_ERROR") {
+        return "Thông tin chưa hợp lệ. Hãy kiểm tra họ tên, email và mật khẩu (tối thiểu 8 ký tự).";
+      }
     }
-    if (error.code === "EMAIL_ALREADY_REGISTERED") {
-      return "Email này đã được đăng ký.";
+    return getFriendlyApiErrorMessage(
+      error,
+      "Máy chủ gặp sự cố. Vui lòng thử lại.",
+    );
+  };
+
+  const handleUpgradeSignedInAccount = async () => {
+    setErrorMsg("");
+    setSuccessMsg("");
+    setIsUpgradingExisting(true);
+    try {
+      await becomeInstructor();
+      await getCurrentUser().catch(() => null);
+      setSuccessMsg(
+        "Nâng cấp lên Giảng viên thành công! Đang chuyển tới khu vực giảng viên...",
+      );
+      router.push("/instructor/courses");
+    } catch (error) {
+      setErrorMsg(
+        getFriendlyApiErrorMessage(
+          error,
+          "Không thể nâng cấp tài khoản hiện tại lên Giảng viên.",
+        ),
+      );
+    } finally {
+      setIsUpgradingExisting(false);
     }
-    if (error.code === "INSTRUCTOR_ROLE_UNSUPPORTED") {
-      return "Máy chủ đăng ký hiện tại chưa hỗ trợ tài khoản giảng viên. Tài khoản chưa được tạo; cần cập nhật backend để cho phép vai trò Giảng viên.";
-    }
-    if (error.code === "VALIDATION_ERROR") {
-      return "Thông tin chưa hợp lệ. Hãy kiểm tra họ tên, email và mật khẩu (tối thiểu 8 ký tự).";
-    }
-    return "Máy chủ gặp sự cố. Vui lòng thử lại.";
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg("");
+    setSuccessMsg("");
 
     if (fullName.trim().length < 2 || !email.trim() || password.length < 8) {
       setErrorMsg(
-        "Vui lòng nhập đầy đủ họ tên (tối thiểu 2 ký tự), email và mật khẩu (tối thiểu 8 ký tự)."
+        "Vui lòng nhập đầy đủ họ tên (tối thiểu 2 ký tự), email và mật khẩu (tối thiểu 8 ký tự).",
       );
       return;
     }
@@ -60,10 +95,12 @@ export default function InstructorRegisterPage() {
         name: fullName,
         email,
         password,
-        role: "GiangVien",
       });
+      await loginAuthRequest(email, password);
+      await becomeInstructor();
+      await getCurrentUser().catch(() => null);
       setPassword("");
-      router.push("/login?redirect=/instructor/courses&registered=1");
+      router.push("/instructor/courses");
     } catch (error) {
       setErrorMsg(messageForError(error));
     } finally {
@@ -81,13 +118,67 @@ export default function InstructorRegisterPage() {
           Trở thành Giảng viên Udemy
         </Typography>
         <Typography variant="body2" sx={{ color: "#2d2f31", lineHeight: 1.5 }}>
-          Đăng ký và đăng nhập tài khoản để bắt đầu tạo khóa học và quản lý hồ sơ giảng viên của bạn.
+          Đăng ký hoặc nâng cấp tài khoản hiện tại để bắt đầu tạo khóa học và quản lý hồ sơ giảng viên của bạn.
         </Typography>
       </Box>
+
+      {auth.status === "signed-in" && auth.user ? (
+        <Paper
+          variant="outlined"
+          sx={{ p: 2.5, mb: 3, borderColor: "#d1d7dc", bgcolor: "#f7f9fa" }}
+        >
+          {auth.user.role === "GiangVien" ? (
+            <Stack spacing={1.5}>
+              <Typography variant="body2" sx={{ fontWeight: 700, color: "#1c1d1f" }}>
+                Xin chào {auth.user.name}, bạn đã có quyền Giảng viên.
+              </Typography>
+              <Button
+                variant="contained"
+                component={Link}
+                href="/instructor/courses"
+                sx={{
+                  bgcolor: "#5624d0",
+                  "&:hover": { bgcolor: "#401b9c" },
+                  textTransform: "none",
+                  fontWeight: 700,
+                }}
+              >
+                Vào trang Quản lý khóa học
+              </Button>
+            </Stack>
+          ) : (
+            <Stack spacing={1.5}>
+              <Typography variant="body2" sx={{ color: "#1c1d1f" }}>
+                Đang đăng nhập: <strong>{auth.user.name}</strong> ({auth.user.email})
+              </Typography>
+              <Button
+                variant="contained"
+                onClick={handleUpgradeSignedInAccount}
+                disabled={isUpgradingExisting}
+                sx={{
+                  bgcolor: "#5624d0",
+                  "&:hover": { bgcolor: "#401b9c" },
+                  textTransform: "none",
+                  fontWeight: 700,
+                }}
+              >
+                {isUpgradingExisting
+                  ? "Đang nâng cấp tài khoản..."
+                  : "Nâng cấp tài khoản này lên Giảng viên"}
+              </Button>
+            </Stack>
+          )}
+        </Paper>
+      ) : null}
 
       {errorMsg && (
         <Alert severity="error" sx={{ mb: 2 }}>
           {errorMsg}
+        </Alert>
+      )}
+      {successMsg && (
+        <Alert severity="success" sx={{ mb: 2 }}>
+          {successMsg}
         </Alert>
       )}
 

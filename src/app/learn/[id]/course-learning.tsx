@@ -11,6 +11,8 @@ import {
   saveCourseProgress,
   type CourseProgress,
 } from "../../../lib/student-store";
+import { useAuthSession } from "../../../lib/use-auth-session";
+import { canAccessFullCourseContent } from "../../../lib/use-catalog-courses";
 import { useStudentStore } from "../../../lib/use-student-store";
 import type { Course, CourseDetails } from "../../../lib/course-catalog";
 import { ApiRequestError } from "../../../services/api";
@@ -91,6 +93,7 @@ export default function CourseLearning({
   resolvedMedia?: Record<string, string>;
 }) {
   const { t } = useLanguage();
+  const auth = useAuthSession();
   const courseTitle = course.customTitle ?? t(course.titleKey);
   const lessons = useMemo(
     () => getCourseLessons(course.id, details),
@@ -121,8 +124,11 @@ export default function CourseLearning({
   const completedLessonIds = progress?.completedLessonIds ?? [];
   const purchaseStatus = getCoursePurchaseStatus(store, course.id);
   const isEnrolled = purchaseStatus === "approved";
+  const isAuthorOrAdmin = canAccessFullCourseContent(auth.user, course);
+  const hasFullLessonAccess = isEnrolled || isAuthorOrAdmin;
+  const isInstructorPreviewMode = isAuthorOrAdmin && !isEnrolled;
   const hasPreviewLesson = lessons.some((lesson) => lesson.isPreview);
-  const defaultLessonId = isEnrolled
+  const defaultLessonId = hasFullLessonAccess
     ? progress?.activeLessonId &&
       lessons.some((lesson) => lesson.id === progress.activeLessonId)
       ? progress.activeLessonId
@@ -131,7 +137,9 @@ export default function CourseLearning({
   const activeLessonId = selectedLessonId ?? defaultLessonId;
   const activeLesson =
     lessons.find((lesson) => lesson.id === activeLessonId) ?? lessons[0];
-  const canWatchActiveLesson = Boolean(isEnrolled || activeLesson?.isPreview);
+  const canWatchActiveLesson = Boolean(
+    hasFullLessonAccess || activeLesson?.isPreview,
+  );
   const activeVodLessonId =
     canWatchActiveLesson && activeLesson?.vodLessonId
       ? String(activeLesson.vodLessonId)
@@ -222,15 +230,19 @@ export default function CourseLearning({
     };
   }, [activeVodLessonId, canWatchActiveLesson, vodReloadNonce]);
 
+  const shouldTrackVodProgress = Boolean(
+    activeVodLessonId && isEnrolled && !isAuthorOrAdmin,
+  );
+
   const handleVodProgress = useCallback(
     (currentTime: number, duration: number) => {
-      if (!activeVodLessonId) return;
+      if (!shouldTrackVodProgress || !activeVodLessonId) return;
       void saveLessonProgress(activeVodLessonId, {
         currentTime,
         duration,
       }).catch(() => {});
     },
-    [activeVodLessonId],
+    [activeVodLessonId, shouldTrackVodProgress],
   );
 
   const updateProgress = (nextProgress: CourseProgress) => {
@@ -306,28 +318,15 @@ export default function CourseLearning({
     return <p className={styles.error} role="alert">{loadError}</p>;
   }
 
-  if (!isEnrolled && !hasPreviewLesson) {
+  if (!hasFullLessonAccess && !hasPreviewLesson) {
     return (
       <section className={styles.locked}>
-        <h2>
-          {purchaseStatus === "pending"
-            ? "Đơn hàng của bạn đang chờ Admin duyệt"
-            : "Khóa học này chưa có trong tài khoản demo của bạn"}
-        </h2>
+        <h2>Khóa học này chưa có trong tài khoản của bạn</h2>
         <p>
-          {purchaseStatus === "pending"
-            ? "Vui lòng đợi Quản trị viên xác nhận đơn hàng tại Quản lý đơn hàng để mở khóa nội dung học."
-            : "Thêm khóa học vào giỏ hàng và hoàn tất thanh toán để bắt đầu học."}
+          Thêm khóa học vào giỏ hàng và hoàn tất thanh toán để bắt đầu học.
         </p>
-        <Link
-          className={styles.primaryLink}
-          href={
-            purchaseStatus === "pending"
-              ? "/my-courses"
-              : `/courses/${course.id}`
-          }
-        >
-          {purchaseStatus === "pending" ? "Xem Khóa học của tôi" : "Xem khóa học"}
+        <Link className={styles.primaryLink} href={`/courses/${course.id}`}>
+          Xem khóa học
         </Link>
       </section>
     );
@@ -336,23 +335,40 @@ export default function CourseLearning({
   return (
     <div className={styles.layout}>
       <section className={styles.lessonPanel}>
-        <Link className={styles.backLink} href="/my-courses">
-          ← Khóa học của tôi
+        <Link
+          className={styles.backLink}
+          href={
+            isAuthorOrAdmin && !isEnrolled
+              ? `/instructor/courses/${course.id}/edit`
+              : "/my-courses"
+          }
+        >
+          {isAuthorOrAdmin && !isEnrolled
+            ? "← Quay lại chỉnh sửa khóa học"
+            : "← Khóa học của tôi"}
         </Link>
         <p className={styles.courseTitle}>{courseTitle}</p>
-        <div
-          className={styles.progressTrack}
-          role="progressbar"
-          aria-label="Tiến độ hoàn thành khóa học"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={percent}
-        >
-          <span style={{ width: `${percent}%` }} />
-        </div>
-        <p className={styles.progressText}>
-          Đã hoàn thành {completedCount} / {lessons.length} bài · {percent}%
-        </p>
+        {isInstructorPreviewMode ? (
+          <p className={styles.progressText} style={{ color: "#5624d0", fontWeight: 600 }}>
+            Chế độ xem trước của Giảng viên / Admin (không tạo hoặc cập nhật tiến độ học)
+          </p>
+        ) : (
+          <>
+            <div
+              className={styles.progressTrack}
+              role="progressbar"
+              aria-label="Tiến độ hoàn thành khóa học"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={percent}
+            >
+              <span style={{ width: `${percent}%` }} />
+            </div>
+            <p className={styles.progressText}>
+              Đã hoàn thành {completedCount} / {lessons.length} bài · {percent}%
+            </p>
+          </>
+        )}
 
         {activeLesson ? (
           <>
@@ -361,37 +377,35 @@ export default function CourseLearning({
                 <div className={styles.playerPlaceholder}>
                   <p>Cần mua khóa học để xem video này</p>
                   <span>
-                    {purchaseStatus === "pending"
-                      ? "Đơn hàng của bạn đang chờ Admin duyệt. Video sẽ mở khóa sau khi được duyệt."
-                      : "Bài học này không bật xem trước. Hãy mua khóa học để mở khóa video."}
+                    Bài học này không bật xem trước. Hãy mua khóa học để mở khóa video.
                   </span>
                   <Link
                     className={styles.primaryLink}
-                    href={
-                      purchaseStatus === "pending"
-                        ? "/my-courses"
-                        : `/courses/${course.id}`
-                    }
+                    href={`/courses/${course.id}`}
                     style={{ marginTop: "12px" }}
                   >
-                    {purchaseStatus === "pending"
-                      ? "Xem Khóa học của tôi"
-                      : "Mua khóa học"}
+                    Mua khóa học
                   </Link>
                 </div>
               ) : activeVideoSource?.type === "file" ? (
                 <HlsVideoPlayer
                   key={activeVideoSource.src}
                   className={styles.video}
-                  src={activeVideoSource.src}
+                  src={resolvePlaybackManifestUrl(activeVideoSource.src)}
                   poster={
                     course.image.startsWith("media:")
                       ? resolvedMedia[course.image] ?? undefined
                       : course.image
                   }
-                  initialPositionSec={activeVodPlayback?.lastPositionSec ?? 0}
+                  initialPositionSec={
+                    shouldTrackVodProgress
+                      ? activeVodPlayback?.lastPositionSec ?? 0
+                      : 0
+                  }
                   ariaLabel={`Video bài học: ${activeLesson.title}`}
-                  onProgress={activeVodLessonId ? handleVodProgress : undefined}
+                  onProgress={
+                    shouldTrackVodProgress ? handleVodProgress : undefined
+                  }
                   onError={(message) => setVideoError(message)}
                 />
               ) : activeVideoSource?.type === "embed" ? (
@@ -546,7 +560,7 @@ export default function CourseLearning({
                   </span>
                   <span>
                     {title}
-                    {!isEnrolled && (
+                    {!hasFullLessonAccess && (
                       <small style={{ display: "block", color: isPreviewLesson ? "#5624d0" : "#6a6f73" }}>
                         {isPreviewLesson ? "Xem trước miễn phí" : "Cần mua khóa học"}
                       </small>

@@ -3,6 +3,7 @@ import type { MessageKey } from "../i18n/messages";
 export type Course = {
   id: number;
   ownerId?: number;
+  ownerEmail?: string;
   titleKey: MessageKey;
   customTitle?: string;
   customCategory?: string;

@@ -25,8 +25,13 @@ import {
 } from "../../../lib/student-store";
 import { useAdminStore } from "../../../lib/use-admin-store";
 import { useAuthSession } from "../../../lib/use-auth-session";
+import { canAccessFullCourseContent } from "../../../lib/use-catalog-courses";
 import { useStudentStore } from "../../../lib/use-student-store";
-import { resolvePlaybackManifestUrl } from "../../../services/vod-api";
+
+import {
+  getLessonPlayback,
+  resolvePlaybackManifestUrl,
+} from "../../../services/vod-api";
 import styles from "./course-detail.module.css";
 
 type CourseDetailProps = {
@@ -68,8 +73,54 @@ export default function CourseDetail({
     adminModeration?.trangThai === "An" ? undefined : rawReview;
   const purchaseStatus = getCoursePurchaseStatus(store, course.id);
   const isPurchased = purchaseStatus === "approved";
-  const isPendingApproval = purchaseStatus === "pending";
+  const isCourseOwnerOrAdmin = canAccessFullCourseContent(auth.user, course);
+  const hasFullLessonAccess = isPurchased || isCourseOwnerOrAdmin;
   const isInCart = store?.cartCourseIds.includes(course.id);
+  const [loadingLessonId, setLoadingLessonId] = useState<string | null>(null);
+
+  const handleOpenLessonVideo = async (lesson: {
+    id?: string;
+    vodLessonId?: string | number;
+    title: string;
+    videoSource?: string;
+  }) => {
+    setActionError("");
+    if (lesson.videoSource) {
+      setPreviewLesson({
+        title: lesson.title,
+        videoSource: lesson.videoSource,
+      });
+      return;
+    }
+    if (!lesson.vodLessonId) {
+      setActionError("Bài học này chưa có video để phát.");
+      return;
+    }
+
+    const key = String(lesson.id ?? lesson.vodLessonId);
+    setLoadingLessonId(key);
+    try {
+      const playback = await getLessonPlayback(lesson.vodLessonId);
+      if (playback.videoStatus === "READY" && playback.manifestUrl) {
+        setPreviewLesson({
+          title: lesson.title,
+          videoSource: resolvePlaybackManifestUrl(playback.manifestUrl),
+        });
+      } else {
+        setActionError(
+          `Video "${lesson.title}" hiện đang ở trạng thái: ${playback.videoStatus}. Vui lòng kiểm tra lại sau khi nén HLS xong.`,
+        );
+      }
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : "Không thể tải video bài học từ máy chủ.",
+      );
+    } finally {
+      setLoadingLessonId(null);
+    }
+  };
 
   const handleAddToCart = () => {
     try {
@@ -212,7 +263,7 @@ export default function CourseDetail({
                       {section.lessonItems?.length
                         ? section.lessonItems.map((lesson, lessonIndex) => {
                             const canWatchVideo = Boolean(
-                              lesson.isPreview || isPurchased,
+                              lesson.isPreview || hasFullLessonAccess,
                             );
                             const videoSource = canWatchVideo
                               ? lesson.videoUrl?.startsWith("media:")
@@ -224,25 +275,40 @@ export default function CourseDetail({
                                     ? lesson.videoUrl
                                     : undefined
                               : undefined;
+                            const hasPlayableEntry = Boolean(
+                              videoSource || lesson.vodLessonId,
+                            );
+                            const lessonKey =
+                              lesson.id ?? `${lesson.title}-${lessonIndex}`;
 
                             return (
                               <li
                                 className={styles.curriculumLesson}
-                                key={lesson.id ?? `${lesson.title}-${lessonIndex}`}
+                                key={lessonKey}
                               >
                                 <span className={styles.lessonTitle}>
                                   {lesson.title}
                                 </span>
                                 <div className={styles.lessonActions}>
                                   {lesson.type === "video" &&
-                                    lesson.videoUrl &&
+                                    (hasPlayableEntry || !canWatchVideo) &&
                                     (canWatchVideo ? (
-                                      videoSource ? (
+                                      hasPlayableEntry ? (
                                         <button
                                           className={styles.previewButton}
                                           type="button"
+                                          disabled={
+                                            loadingLessonId ===
+                                            String(
+                                              lesson.id ??
+                                                lesson.vodLessonId ??
+                                                "",
+                                            )
+                                          }
                                           onClick={() =>
-                                            setPreviewLesson({
+                                            void handleOpenLessonVideo({
+                                              id: lesson.id,
+                                              vodLessonId: lesson.vodLessonId,
                                               title: lesson.title,
                                               videoSource,
                                             })
@@ -250,9 +316,17 @@ export default function CourseDetail({
                                         >
                                           <PlayCircleFilledWhiteOutlinedIcon aria-hidden="true" />
                                           <span>
-                                            {lesson.isPreview
-                                              ? "Xem trước"
-                                              : "Xem video"}
+                                            {loadingLessonId ===
+                                            String(
+                                              lesson.id ??
+                                                lesson.vodLessonId ??
+                                                "",
+                                            )
+                                              ? "Đang tải..."
+                                              : lesson.isPreview &&
+                                                  !hasFullLessonAccess
+                                                ? "Xem trước"
+                                                : "Xem video"}
                                           </span>
                                         </button>
                                       ) : (
@@ -260,7 +334,7 @@ export default function CourseDetail({
                                           className={styles.videoStatus}
                                           role="status"
                                         >
-                                          Đang tải video bài học...
+                                          Chưa có video
                                         </span>
                                       )
                                     ) : (
@@ -381,13 +455,13 @@ export default function CourseDetail({
                 <strong>{course.price}</strong>
                 <del>{course.oldPrice}</del>
               </div>
-              {isPurchased ? (
+              {isCourseOwnerOrAdmin ? (
+                <Link className={styles.enrollButton} href={`/learn/${course.id}`}>
+                  Vào học / Xem trước khóa học
+                </Link>
+              ) : isPurchased ? (
                 <Link className={styles.enrollButton} href={`/learn/${course.id}`}>
                   Tiếp tục học
-                </Link>
-              ) : isPendingApproval ? (
-                <Link className={styles.enrollButton} href="/my-courses">
-                  Chờ Admin duyệt đơn
                 </Link>
               ) : (
                 <button
@@ -399,10 +473,19 @@ export default function CourseDetail({
                   {isInCart ? "Đã có trong giỏ hàng" : "Thêm vào giỏ hàng"}
                 </button>
               )}
-              {store && (
-                <Link className={styles.cartLink} href="/cart">
-                  Đi đến giỏ hàng
+              {isCourseOwnerOrAdmin ? (
+                <Link
+                  className={styles.cartLink}
+                  href={`/instructor/courses/${course.id}/edit`}
+                >
+                  Chỉnh sửa khóa học
                 </Link>
+              ) : (
+                store && (
+                  <Link className={styles.cartLink} href="/cart">
+                    Đi đến giỏ hàng
+                  </Link>
+                )
               )}
               {(loadError || actionError) && (
                 <p className={styles.actionError} role="alert">
@@ -449,8 +532,7 @@ export default function CourseDetail({
               <HlsVideoPlayer
                 className={styles.previewDialogVideo}
                 key={previewLesson.videoSource}
-                src={previewLesson.videoSource}
-                ariaLabel={previewLesson.title}
+                src={resolvePlaybackManifestUrl(previewLesson.videoSource)}                ariaLabel={previewLesson.title}
                 autoPlay
               />
             </DialogContent>

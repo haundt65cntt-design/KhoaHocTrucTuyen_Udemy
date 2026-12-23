@@ -1,10 +1,13 @@
-import { API_URL, apiRequest } from "./api";
+import { VOD_API_URL, apiRequest } from "./api";
 
 export type VideoStatus = "UPLOADING" | "PROCESSING" | "READY" | "FAILED";
 
 export type UploadUrlResponse = {
   uploadUrl: string;
   rawKey: string;
+  method?: string;
+  contentType?: string;
+  expiresIn?: number;
 };
 
 export type ProcessVideoResponse = {
@@ -18,26 +21,39 @@ export type PlaybackResponse = {
   videoStatus: VideoStatus;
   lastPositionSec: number;
   durationSeconds?: number;
+  lessonName?: string;
+  percentWatched?: number;
+  completed?: boolean;
 };
 
 export type LessonProgressResponse = {
   lastPositionSec?: number;
   watchedPercent?: number;
+  percentWatched?: number;
   isCompleted?: boolean;
+  completed?: boolean;
+};
+
+export type TestR2Response = {
+  success: boolean;
+  message?: string;
+  bucket?: string;
 };
 
 export function resolvePlaybackManifestUrl(manifestUrl: string): string {
   if (manifestUrl.startsWith("/")) {
-    return `${API_URL}${manifestUrl}`;
+    return `${VOD_API_URL}${manifestUrl}`;
   }
   return manifestUrl;
 }
 
 export function isHlsUrl(url: string): boolean {
   const normalized = url.trim().toLowerCase();
+
   return (
     normalized.includes(".m3u8") ||
-    normalized.includes("/vod/lessons/") && normalized.includes("/hls/")
+    (normalized.includes("/vod/lessons/") &&
+      normalized.includes("/hls/"))
   );
 }
 
@@ -45,7 +61,11 @@ export function isBackendApiUrl(url: string): boolean {
   if (url.startsWith("/")) {
     return true;
   }
-  return url.startsWith(`${API_URL}/`) || url === API_URL;
+
+  return (
+    url.startsWith(`${VOD_API_URL}/`) ||
+    url === VOD_API_URL
+  );
 }
 
 export async function requestLessonUploadUrl(
@@ -62,6 +82,7 @@ export async function requestLessonUploadUrl(
       method: "POST",
       body: JSON.stringify(input),
     },
+    VOD_API_URL,
   );
 }
 
@@ -69,13 +90,15 @@ export function uploadFileToPresignedUrl(
   uploadUrl: string,
   file: File,
   onProgress?: (percent: number) => void,
+  contentType?: string,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+
     xhr.open("PUT", uploadUrl);
     xhr.setRequestHeader(
       "Content-Type",
-      file.type || "application/octet-stream",
+      contentType || file.type || "video/mp4",
     );
 
     xhr.upload.onprogress = (event) => {
@@ -90,6 +113,7 @@ export function uploadFileToPresignedUrl(
         resolve();
         return;
       }
+
       reject(
         new Error(`Upload video lên R2 thất bại (HTTP ${xhr.status}).`),
       );
@@ -110,7 +134,7 @@ export function uploadFileToPresignedUrl(
 export async function processLessonVideo(
   lessonId: string | number,
   input?: {
-    rawKey?: string;
+rawKey?: string;
     durationSeconds?: number;
   },
 ): Promise<ProcessVideoResponse> {
@@ -120,18 +144,57 @@ export async function processLessonVideo(
       method: "POST",
       body: input ? JSON.stringify(input) : undefined,
     },
+    VOD_API_URL,
+  );
+}
+
+type RawPlaybackResponse = {
+  manifestUrl?: string | null;
+  playbackUrl?: string | null;
+  videoStatus?: VideoStatus;
+  lastPositionSec?: number;
+  durationSeconds?: number;
+  duration?: number;
+  lessonName?: string;
+  progress?: {
+    lastPositionSec?: number;
+    percentWatched?: number;
+    completed?: boolean;
+  };
+};
+
+export async function testR2Connection(): Promise<TestR2Response> {
+  return apiRequest<TestR2Response>(
+    "/vod/test-r2",
+    {
+      method: "GET",
+    },
+    VOD_API_URL,
   );
 }
 
 export async function getLessonPlayback(
   lessonId: string | number,
 ): Promise<PlaybackResponse> {
-  return apiRequest<PlaybackResponse>(
+  const raw = await apiRequest<RawPlaybackResponse>(
     `/vod/lessons/${encodeURIComponent(String(lessonId))}/playback`,
     {
       method: "GET",
+      cache: "no-store",
     },
+    VOD_API_URL,
   );
+
+  return {
+    manifestUrl: raw.manifestUrl ?? raw.playbackUrl ?? null,
+    videoStatus: raw.videoStatus ?? "UPLOADING",
+    lastPositionSec:
+      raw.lastPositionSec ?? raw.progress?.lastPositionSec ?? 0,
+    durationSeconds: raw.durationSeconds ?? raw.duration,
+    lessonName: raw.lessonName,
+    percentWatched: raw.progress?.percentWatched,
+    completed: raw.progress?.completed,
+  };
 }
 
 export async function saveLessonProgress(
@@ -141,15 +204,32 @@ export async function saveLessonProgress(
     duration: number;
   },
 ): Promise<LessonProgressResponse> {
+  if (!Number.isFinite(input.duration) || input.duration < 0.1) {
+    return {};
+  }
+
+  const currentTime = Math.max(
+    0,
+    Math.round(
+      (Number.isFinite(input.currentTime) ? input.currentTime : 0) * 100,
+    ) / 100,
+  );
+
+  const duration = Math.max(
+    0.1,
+    Math.round(input.duration * 100) / 100,
+  );
+
   return apiRequest<LessonProgressResponse>(
     `/vod/lessons/${encodeURIComponent(String(lessonId))}/progress`,
     {
       method: "POST",
       body: JSON.stringify({
-        currentTime: Math.max(0, Math.floor(input.currentTime)),
-        duration: Math.max(0, Math.floor(input.duration)),
+        currentTime,
+        duration,
       }),
     },
+    VOD_API_URL,
   );
 }
 
@@ -161,19 +241,26 @@ export async function uploadAndProcessLessonVideo(input: {
   onProgress?: (percent: number) => void;
 }): Promise<{ rawKey: string }> {
   input.onStatusChange?.("UPLOADING");
-  const { uploadUrl, rawKey } = await requestLessonUploadUrl(input.lessonId, {
+
+  const uploadMeta = await requestLessonUploadUrl(input.lessonId, {
     fileName: input.file.name,
     contentType: input.file.type || "video/mp4",
     fileSize: input.file.size,
   });
 
-  await uploadFileToPresignedUrl(uploadUrl, input.file, input.onProgress);
+  await uploadFileToPresignedUrl(
+    uploadMeta.uploadUrl,
+    input.file,
+    input.onProgress,
+    uploadMeta.contentType || "video/mp4",
+  );
 
   input.onStatusChange?.("PROCESSING");
+
   await processLessonVideo(input.lessonId, {
-    rawKey,
+rawKey: uploadMeta.rawKey,
     durationSeconds: input.durationSeconds,
   });
 
-  return { rawKey };
+  return { rawKey: uploadMeta.rawKey };
 }

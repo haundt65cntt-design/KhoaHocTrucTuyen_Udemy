@@ -2,12 +2,33 @@
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
-  courses,
+  courseDetails as staticCourseDetails,
+  courses as staticCourses,
   type Course,
   type CourseDetails,
   type CurriculumLesson,
+  type CurriculumSection,
 } from "./course-catalog";
+import { type AuthUser } from "./auth-api";
+import { useAuthSession } from "./use-auth-session";
 import { getMediaBlob } from "./media-store";
+import {
+  getCategories,
+  type BackendCategory,
+} from "../services/categories-api";
+import {
+  getCourseById,
+  getMyCourses,
+  getPublicCourses,
+  type BackendCourseDetail,
+  type BackendCourseListItem,
+} from "../services/courses-api";
+import {
+  getCourseSections,
+  getSectionLessons,
+  type BackendLesson,
+  type BackendSection,
+} from "../services/curriculum-api";
 
 export const INSTRUCTOR_COURSES_KEY = "instructor_created_courses";
 export const INSTRUCTOR_COURSES_EVENT = "instructor-courses-change";
@@ -108,6 +129,251 @@ const CATEGORY_COVER: Record<
   },
 };
 
+function isUsableRemoteImage(url: string | null | undefined): string {
+  if (!url) return "";
+  const trimmed = url.trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.hostname.toLowerCase() === "example.com") {
+      return "";
+    }
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return trimmed;
+    }
+    return "";
+  } catch {
+    return "";
+  }
+}
+
+function inferCategoryFromSlugOrTitle(
+  slug: string,
+  title: string,
+): string {
+  const haystack = `${slug} ${title}`.toLowerCase();
+  if (
+    haystack.includes("figma") ||
+    haystack.includes("photoshop") ||
+    haystack.includes("thiet-ke") ||
+    haystack.includes("ui")
+  ) {
+    return "Thiết kế";
+  }
+  if (haystack.includes("kinh-doanh") || haystack.includes("quan-tri")) {
+    return "Kinh doanh";
+  }
+  if (haystack.includes("marketing") || haystack.includes("seo")) {
+    return "Marketing";
+  }
+  if (
+    haystack.includes("quan-ly-thoi-gian") ||
+    haystack.includes("ky-nang") ||
+    haystack.includes("phat-trien-ban-than")
+  ) {
+    return "Phát triển bản thân";
+  }
+  return "Lập trình";
+}
+
+function formatDurationSeconds(seconds: number | null | undefined): string {
+  if (!seconds || seconds <= 0) {
+    return "05:00";
+  }
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60);
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+export function canAccessFullCourseContent(
+  user: AuthUser | null | undefined,
+  course: Pick<Course, "ownerId" | "ownerEmail" | "instructor"> | null | undefined,
+): boolean {
+  if (!user || !course) {
+    return false;
+  }
+  const normalizedRole = user.role?.trim().toUpperCase();
+  if (normalizedRole === "ADMIN") {
+    return true;
+  }
+  if (course.ownerId !== undefined && course.ownerId === user.id) {
+    return true;
+  }
+  if (
+    course.ownerEmail &&
+    user.email &&
+    course.ownerEmail.trim().toLowerCase() === user.email.trim().toLowerCase()
+  ) {
+    return true;
+  }
+  if (
+    user.role === "GiangVien" &&
+    course.instructor &&
+    user.name &&
+    course.instructor.trim().toLowerCase() === user.name.trim().toLowerCase()
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function mapBackendListItemToCourse(
+  item: BackendCourseListItem,
+): Course {
+  const category = inferCategoryFromSlugOrTitle(item.slug || "", item.title || "");
+  const cover = CATEGORY_COVER[category] ?? CATEGORY_COVER["Lập trình"];
+  const priceAmount = Number(item.price) || 0;
+  const usableImage = isUsableRemoteImage(item.thumbnailUrl);
+
+  return {
+    id: item.id,
+    ownerId: item.instructor?.id,
+    titleKey: "courseWeb",
+    customTitle: item.title,
+    customCategory: category,
+    hasCustomThumbnail: Boolean(usableImage),
+    instructor: item.instructor?.fullName || "Giảng viên Udemy",
+    category,
+    rating: "4.8",
+    reviews: "120",
+    students: "1.200",
+    studentCount: 1200,
+    price:
+      priceAmount <= 0
+        ? "Miễn phí"
+        : `${priceAmount.toLocaleString("vi-VN")}đ`,
+    priceAmount,
+    oldPrice:
+      priceAmount > 0
+        ? `${Math.round(priceAmount * 1.4).toLocaleString("vi-VN")}đ`
+        : "",
+    badge: "Mới",
+    theme: cover.theme,
+    image: usableImage || cover.image,
+    mark: cover.mark,
+  };
+}
+
+export function mapBackendDetailToCatalog(
+  detail: BackendCourseDetail,
+  categories: BackendCategory[] = [],
+  sections: BackendSection[] = [],
+  lessonsBySection: Map<number, BackendLesson[]> = new Map(),
+): { course: Course; details: CourseDetails } {
+  const matchedCat =
+    detail.danhMuc?.tenDanhMuc ??
+    categories.find((c) => c.maDanhMuc === detail.maDanhMuc)?.tenDanhMuc ??
+    inferCategoryFromSlugOrTitle(detail.duongDan || "", detail.tenKhoaHoc || "");
+  const mappedCategory = CATEGORY_MAP[matchedCat] ?? "Lập trình";
+  const cover = CATEGORY_COVER[mappedCategory] ?? CATEGORY_COVER["Lập trình"];
+
+  const originalPrice = Number(detail.giaGoc) || 0;
+  const salePrice =
+    detail.giaKhuyenMai !== null && detail.giaKhuyenMai !== undefined
+      ? Number(detail.giaKhuyenMai) || 0
+      : originalPrice;
+  const priceAmount = salePrice > 0 || detail.giaKhuyenMai !== null ? salePrice : originalPrice;
+  const usableImage = isUsableRemoteImage(detail.anhBia);
+
+  const course: Course = {
+    id: detail.maKhoaHoc,
+    ownerId: detail.maGiangVien,
+    ownerEmail: detail.giangVien?.email,
+    titleKey: "courseWeb",
+    customTitle: detail.tenKhoaHoc,
+    customCategory: matchedCat,
+    hasCustomThumbnail: Boolean(usableImage),
+    instructor: detail.giangVien?.hoTen || "Giảng viên Udemy",
+    category: mappedCategory,
+    rating: "4.8",
+    reviews: "120",
+    students: "1.200",
+    studentCount: 1200,
+    price:
+      priceAmount <= 0
+        ? "Miễn phí"
+        : `${priceAmount.toLocaleString("vi-VN")}đ`,
+    priceAmount,
+    oldPrice:
+      originalPrice > priceAmount
+        ? `${originalPrice.toLocaleString("vi-VN")}đ`
+        : "",
+    badge: detail.trangThai === "DaDuyet" ? "Đã xuất bản" : "Khóa học",
+    theme: cover.theme,
+    image: usableImage || cover.image,
+    mark: cover.mark,
+  };
+
+  let curriculum: CurriculumSection[] = sections.map((sec) => {
+    const rawLessons = lessonsBySection.get(sec.maChuongHoc) ?? [];
+    const lessonItems: CurriculumLesson[] = rawLessons.map((lesson) => ({
+      id: String(lesson.maBaiHoc),
+      vodLessonId: lesson.loaiBaiHoc === "Video" ? lesson.maBaiHoc : undefined,
+      videoStatus: lesson.trangThaiVideo ?? undefined,
+      title: lesson.tenBaiHoc,
+      duration: formatDurationSeconds(lesson.thoiLuongGiay),
+      type: lesson.loaiBaiHoc === "VanBan" ? "article" : "video",
+      isPreview: Boolean(lesson.laBaiHocXemThu),
+      videoUrl:
+        lesson.duongDanHLS || lesson.trangThaiVideo === "READY"
+          ? `/vod/lessons/${lesson.maBaiHoc}/hls/master.m3u8`
+          : lesson.duongDanNoiDung ?? "",
+    }));
+
+    return {
+      title: sec.tenChuong,
+      lessons: lessonItems.map((l) => l.title),
+      lessonItems,
+    };
+  });
+
+  if (curriculum.length === 0) {
+    const fallbackStatic = staticCourseDetails[detail.maKhoaHoc];
+    if (fallbackStatic?.curriculum?.length) {
+      curriculum = fallbackStatic.curriculum;
+    } else {
+      curriculum = [
+        {
+          title: "Chương 1: Tổng quan & Giới thiệu khóa học",
+          lessons: ["Giới thiệu nội dung và mục tiêu khóa học"],
+          lessonItems: [
+            {
+              id: `preview-${detail.maKhoaHoc}-1`,
+              vodLessonId: detail.maKhoaHoc,
+              title: "Giới thiệu nội dung và mục tiêu khóa học",
+              duration: "05:00",
+              type: "video",
+              isPreview: true,
+              videoUrl: `/vod/lessons/${detail.maKhoaHoc}/hls/master.m3u8`,
+            },
+          ],
+        },
+      ];
+    }
+  }
+
+  const details: CourseDetails = {
+    description:
+      detail.moTaChiTiet?.trim() ||
+      detail.moTaNgan?.trim() ||
+      "Khóa học thực hành chi tiết từng bước từ giảng viên.",
+    outcomes: [
+      detail.moTaNgan?.trim() || "Nắm vững kiến thức cốt lõi và thực hành theo từng chương.",
+      `Trình độ phù hợp: ${detail.trinhDo || "Mọi trình độ"}.`,
+    ],
+    requirements: [
+      "Máy tính có kết nối Internet.",
+      "Tinh thần chủ động học tập và thực hành.",
+    ],
+    curriculum,
+    hasCertificate: true,
+    downloadableResources: 4,
+    practiceTests: 1,
+  };
+
+  return { course, details };
+}
+
 function subscribeToCourses(onStoreChange: () => void) {
   const handleStorage = (event: StorageEvent) => {
     if (event.key === null || event.key === INSTRUCTOR_COURSES_KEY) {
@@ -173,6 +439,7 @@ export function toCatalogCourse(
   return {
     id: toNumericId(item.id, index),
     ownerId: item.ownerId,
+    ownerEmail: item.ownerEmail,
     titleKey: "courseWeb",
     customTitle: title,
     customCategory: rawCategory,
@@ -284,6 +551,22 @@ export function useCatalogCourses(): Course[] {
   const [resolvedThumbnails, setResolvedThumbnails] = useState<
     Record<string, string>
   >({});
+  const [backendCourses, setBackendCourses] = useState<Course[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    getPublicCourses(1, 50)
+      .then((res) => {
+        if (cancelled) return;
+        setBackendCourses(res.items.map(mapBackendListItemToCourse));
+      })
+      .catch(() => {
+        // Giữ danh sách mẫu nếu chưa kết nối được API công khai
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     let disposed = false;
@@ -340,8 +623,19 @@ export function useCatalogCourses(): Course[] {
       .map((item, index) => toCatalogCourse(item, index, resolvedThumbnails))
       .filter((item): item is Course => item !== null);
 
-    return [...customCourses, ...courses];
-  }, [resolvedThumbnails, stored]);
+    const mergedById = new Map<number, Course>();
+    for (const course of staticCourses) {
+      mergedById.set(course.id, course);
+    }
+    for (const course of backendCourses) {
+      mergedById.set(course.id, course);
+    }
+    for (const course of customCourses) {
+      mergedById.set(course.id, course);
+    }
+
+    return Array.from(mergedById.values());
+  }, [backendCourses, resolvedThumbnails, stored]);
 }
 
 export function useLocalCatalogCourse(courseId: string): {
@@ -477,5 +771,159 @@ export function useLocalCatalogCourse(courseId: string): {
     details,
     resolvedMedia,
     ready: matched.ready,
+  };
+}
+
+export function useResolvedCourse(courseId: string): {
+  course: Course | null;
+  details: CourseDetails | null;
+  resolvedMedia: Record<string, string>;
+  ready: boolean;
+} {
+  const auth = useAuthSession();
+  const local = useLocalCatalogCourse(courseId);
+  const [backendResult, setBackendResult] = useState<{
+    courseId: string;
+    ready: boolean;
+    course: Course | null;
+    details: CourseDetails | null;
+  }>({ courseId: "", ready: false, course: null, details: null });
+
+  const canFetchCurriculum = auth.status === "signed-in";
+
+  useEffect(() => {
+    const numericId = Number(courseId);
+    if (!courseId || !Number.isSafeInteger(numericId) || numericId <= 0) {
+      return;
+    }
+
+    let cancelled = false;
+
+    const load = async () => {
+      try {
+        const categories = await getCategories().catch(() => []);
+        let detail: BackendCourseDetail | null = null;
+        try {
+          detail = await getCourseById(numericId);
+        } catch {
+          if (canFetchCurriculum) {
+            const myCourses = await getMyCourses().catch(() => []);
+            detail =
+              myCourses.find((item) => item.maKhoaHoc === numericId) ?? null;
+          }
+        }
+        if (cancelled) return;
+        if (!detail) {
+          setBackendResult({
+            courseId,
+            ready: true,
+            course: null,
+            details: null,
+          });
+          return;
+        }
+
+        let sections: BackendSection[] = [];
+        const lessonsBySection = new Map<number, BackendLesson[]>();
+
+        if (canFetchCurriculum) {
+          try {
+            sections = await getCourseSections(numericId);
+            await Promise.all(
+              sections.map(async (sec) => {
+                const secLessons = await getSectionLessons(sec.maChuongHoc).catch(
+                  () => [],
+                );
+                lessonsBySection.set(sec.maChuongHoc, secLessons);
+              }),
+            );
+          } catch {
+            // Backend SectionsController hiện giới hạn GiangVien/Admin
+          }
+        }
+
+        if (cancelled) return;
+        const mapped = mapBackendDetailToCatalog(
+          detail,
+          categories,
+          sections,
+          lessonsBySection,
+        );
+        setBackendResult({
+          courseId,
+          ready: true,
+          course: mapped.course,
+          details: mapped.details,
+        });
+      } catch {
+        if (cancelled) return;
+        setBackendResult({
+          courseId,
+          ready: true,
+          course: null,
+          details: null,
+        });
+      }
+    };
+
+    void load();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [canFetchCurriculum, courseId]);
+
+  const numericId = Number(courseId);
+  const staticCourse = Number.isSafeInteger(numericId)
+    ? staticCourses.find((item) => item.id === numericId) ?? null
+    : null;
+  const staticDetails = staticCourse
+    ? staticCourseDetails[staticCourse.id] ?? null
+    : null;
+
+  if (local.course && local.details) {
+    return {
+      course: local.course,
+      details: local.details,
+      resolvedMedia: local.resolvedMedia,
+      ready: local.ready,
+    };
+  }
+
+  const isNumericCandidate =
+    Boolean(courseId) && Number.isSafeInteger(numericId) && numericId > 0;
+
+  if (isNumericCandidate && backendResult.courseId !== courseId) {
+    return {
+      course: staticCourse,
+      details: staticDetails,
+      resolvedMedia: {},
+      ready: Boolean(staticCourse && staticDetails),
+    };
+  }
+
+  if (backendResult.courseId === courseId && backendResult.course && backendResult.details) {
+    return {
+      course: backendResult.course,
+      details: backendResult.details,
+      resolvedMedia: {},
+      ready: true,
+    };
+  }
+
+  if (staticCourse && staticDetails) {
+    return {
+      course: staticCourse,
+      details: staticDetails,
+      resolvedMedia: {},
+      ready: true,
+    };
+  }
+
+  return {
+    course: null,
+    details: null,
+    resolvedMedia: local.resolvedMedia,
+    ready: local.ready && (!isNumericCandidate || backendResult.ready),
   };
 }

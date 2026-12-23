@@ -4,28 +4,25 @@ import { useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import CreditCardOutlinedIcon from "@mui/icons-material/CreditCardOutlined";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
-import {
-  CardCvcElement,
-  CardExpiryElement,
-  CardNumberElement,
-  Elements,
-  useElements,
-  useStripe,
-} from "@stripe/react-stripe-js";
-import { loadStripe, type Stripe, type StripeError } from "@stripe/stripe-js";
 import { useLanguage } from "../../i18n/language-provider";
+import { ensureUserInAdminStore } from "../../lib/admin-store";
+import type { Course } from "../../lib/course-catalog";
 import {
-  ensureUserInAdminStore,
-  incrementCouponUsage,
-  type AdminCouponRecord,
-} from "../../lib/admin-store";
-import { courses, type Course } from "../../lib/course-catalog";
-import { placeDemoOrder } from "../../lib/student-store";
-import { useAdminStore } from "../../lib/use-admin-store";
+  placeDemoOrder,
+  setStudentOrderStatus,
+} from "../../lib/student-store";
 import { useAuthSession } from "../../lib/use-auth-session";
+import { useCatalogCourses } from "../../lib/use-catalog-courses";
 import { useStudentStore } from "../../lib/use-student-store";
+import { getFriendlyApiErrorMessage } from "../../services/api";
+import {
+  createOrderApi,
+  createVnpayPaymentApi,
+  getAvailableCouponsApi,
+  validateCouponApi,
+  type AvailableCoupon,
+} from "../../services/payments-api";
 import styles from "./checkout.module.css";
 
 const COUNTRY_OPTIONS = [
@@ -36,19 +33,16 @@ const COUNTRY_OPTIONS = [
   { label: "Hàn Quốc", code: "KR" },
 ];
 
-const STRIPE_ELEMENT_OPTIONS = {
-  style: {
-    base: {
-      fontSize: "14px",
-      color: "#1c1d1f",
-      fontFamily: "Arial, Helvetica, sans-serif",
-      "::placeholder": { color: "#6a6f73" },
-    },
-    invalid: { color: "#b91c1c" },
-  },
-};
+export const VNPAY_PENDING_STORAGE_KEY = "udemy_vnpay_pending_tx";
 
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export type PendingVnpayStorage = {
+  maGiaoDich?: string;
+  maDonHang?: number;
+  maDonHangCode?: string;
+  localOrderId?: string;
+  courseIds: number[];
+  total: number;
+};
 
 const formatPrice = (amount: number) =>
   new Intl.NumberFormat("vi-VN", {
@@ -63,385 +57,307 @@ function parseOldPriceAmount(raw: string, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-function getErrorMessage(error: unknown) {
-  return error instanceof Error
-    ? error.message
-    : "Không thể hoàn tất đơn hàng. Vui lòng thử lại.";
-}
-
-function translateStripeError(stripeError: StripeError): string {
-  const declineCode = stripeError.decline_code || "";
-  const code = stripeError.code || "";
-
-  if (declineCode === "insufficient_funds") {
-    return "Thẻ không đủ số dư để thực hiện giao dịch này.";
-  }
-  if (declineCode === "lost_card" || declineCode === "stolen_card") {
-    return "Thẻ đã bị từ chối do hạn chế bảo mật. Vui lòng dùng thẻ khác.";
-  }
-  if (code === "card_declined" || declineCode === "generic_decline") {
-    return "Thẻ của bạn đã bị ngân hàng từ chối. Vui lòng kiểm tra lại hoặc thử thẻ khác.";
-  }
-  if (code === "incorrect_cvc" || code === "invalid_cvc") {
-    return "Mã bảo mật CVC/CVV không chính xác.";
-  }
-  if (code === "expired_card") {
-    return "Thẻ đã hết hạn sử dụng. Vui lòng kiểm tra lại ngày hết hạn.";
-  }
-  if (code === "incorrect_number" || code === "invalid_number") {
-    return "Số thẻ không hợp lệ. Vui lòng kiểm tra lại số thẻ của bạn.";
-  }
-  if (code === "invalid_expiry_month" || code === "invalid_expiry_year") {
-    return "Ngày hết hạn thẻ không hợp lệ.";
-  }
-  if (code === "incomplete_number") {
-    return "Vui lòng nhập đầy đủ số thẻ.";
-  }
-  if (code === "incomplete_expiry") {
-    return "Vui lòng nhập đầy đủ ngày hết hạn thẻ (MM/YY).";
-  }
-  if (code === "incomplete_cvc") {
-    return "Vui lòng nhập đầy đủ mã bảo mật CVC/CVV.";
-  }
-  if (code === "processing_error") {
-    return "Có lỗi khi xử lý giao dịch thẻ. Vui lòng thử lại sau ít phút.";
-  }
-  if (code === "authentication_required") {
-    return "Giao dịch yêu cầu xác thực 3D Secure nhưng chưa hoàn tất.";
-  }
-
-  return stripeError.message
-    ? `Thanh toán không thành công: ${stripeError.message}`
-    : "Thanh toán thẻ qua Stripe thất bại. Vui lòng kiểm tra thông tin thẻ.";
-}
-
-function computeCouponDiscount(
-  coupon: AdminCouponRecord,
-  subtotal: number,
-): number {
-  if (coupon.loaiGiamGia === "TienMat") {
-    return Math.min(subtotal, Math.max(0, coupon.giaTriGiam));
-  }
-  const raw = Math.round((subtotal * coupon.giaTriGiam) / 100);
-  if (coupon.giamToiDa !== null && coupon.giamToiDa > 0) {
-    return Math.min(subtotal, raw, coupon.giamToiDa);
-  }
-  return Math.min(subtotal, raw);
-}
-
-function CardBrandBadges() {
-  return (
-    <div className={styles.cardBrandRow} aria-hidden="true">
-      <span className={`${styles.cardBrandBadge} ${styles.brandVisa}`}>VISA</span>
-      <span className={`${styles.cardBrandBadge} ${styles.brandMc}`}>MC</span>
-      <span className={`${styles.cardBrandBadge} ${styles.brandAmex}`}>AMEX</span>
-      <span className={`${styles.cardBrandBadge} ${styles.brandDiscover}`}>DISC</span>
-      <span className={`${styles.cardBrandBadge} ${styles.brandJcb}`}>JCB</span>
-    </div>
-  );
-}
-
-type CheckoutFormBodyProps = {
-  stripeEnabled: boolean;
-  checkoutCourses: Course[];
-  subtotal: number;
-  originalSubtotal: number;
-  catalogDiscount: number;
-  catalogDiscountPercent: number;
-  discount: number;
-  total: number;
-  couponInput: string;
-  appliedCode: string | null;
-  onCouponInputChange: (val: string) => void;
-  onApplyCoupon: () => void;
-  error: string;
-  setActionError: (msg: string) => void;
-  accountName: string;
-};
-
-function CheckoutFormBody({
-  stripeEnabled,
-  checkoutCourses,
-  subtotal,
-  originalSubtotal,
-  catalogDiscount,
-  catalogDiscountPercent,
-  discount,
-  total,
-  couponInput,
-  appliedCode,
-  onCouponInputChange,
-  onApplyCoupon,
-  error,
-  setActionError,
-  accountName,
-}: CheckoutFormBodyProps) {
+export default function CheckoutContent() {
   const { t } = useLanguage();
   const router = useRouter();
-  const stripe = useStripe();
-  const elements = useElements();
+  const searchParams = useSearchParams();
+  const auth = useAuthSession();
+  const catalogCourses = useCatalogCourses();
+  const { store, error: loadError } = useStudentStore();
 
-  const [paymentMethod, setPaymentMethod] = useState<"STRIPE" | "VNPAY">(
-    "STRIPE",
-  );
-  const [vnpayBankCode, setVnpayBankCode] = useState("");
   const [countryCode, setCountryCode] = useState("VN");
-  const [receiptEmail, setReceiptEmail] = useState("");
-  const [cardHolderName, setCardHolderName] = useState("");
-  const [saveCard, setSaveCard] = useState(false);
+  const [vnpayBankCode, setVnpayBankCode] = useState("NCB");
+  const [vnpayLocale, setVnpayLocale] = useState<"vn" | "en">("vn");
+  const [copiedCardNumber, setCopiedCardNumber] = useState(false);
 
-  const [cardNumberComplete, setCardNumberComplete] = useState(false);
-  const [cardExpiryComplete, setCardExpiryComplete] = useState(false);
-  const [cardCvcComplete, setCardCvcComplete] = useState(false);
-  const [stripeFieldError, setStripeFieldError] = useState("");
+  const [availableCoupons, setAvailableCoupons] = useState<AvailableCoupon[]>(
+    [],
+  );
+  const [couponInput, setCouponInput] = useState("");
+  const [appliedCode, setAppliedCode] = useState<string | null>(null);
+  const [appliedDiscount, setAppliedDiscount] = useState(0);
+  const [isValidatingCoupon, setIsValidatingCoupon] = useState(false);
 
-  const [fallbackCardNumber, setFallbackCardNumber] = useState("");
-  const [fallbackExpiry, setFallbackExpiry] = useState("");
-  const [fallbackCvc, setFallbackCvc] = useState("");
+  const [actionError, setActionError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const error = actionError || loadError || "";
+
+  useEffect(() => {
+    let cancelled = false;
+    getAvailableCouponsApi()
+      .then((list) => {
+        if (!cancelled) {
+          setAvailableCoupons(list);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const courseIdsParam = searchParams.get("courseIds");
+
+  const targetCourseIds = useMemo(() => {
+    if (courseIdsParam !== null) {
+      return courseIdsParam
+        .split(",")
+        .map((id) => id.trim())
+        .filter((id) => id !== "")
+        .map(Number)
+        .filter((courseId) => Number.isSafeInteger(courseId) && courseId > 0);
+    }
+    return store?.cartCourseIds ?? [];
+  }, [courseIdsParam, store]);
+
+  const checkoutCourses = useMemo(
+    () =>
+      targetCourseIds
+        .map((courseId) =>
+          catalogCourses.find((course) => course.id === courseId),
+        )
+        .filter((course): course is Course => course !== undefined),
+    [catalogCourses, targetCourseIds],
+  );
+
+  const originalSubtotal = checkoutCourses.reduce(
+    (sum, course) => sum + parseOldPriceAmount(course.oldPrice, course.priceAmount),
+    0,
+  );
+  const subtotal = checkoutCourses.reduce(
+    (sum, course) => sum + course.priceAmount,
+    0,
+  );
+  const catalogDiscount = Math.max(0, originalSubtotal - subtotal);
+  const catalogDiscountPercent =
+    originalSubtotal > 0
+      ? Math.round((catalogDiscount / originalSubtotal) * 100)
+      : 0;
+
+  const discount = appliedCode ? Math.min(subtotal, appliedDiscount) : 0;
+  const total = Math.max(0, subtotal - discount);
 
   const selectedCountry =
     COUNTRY_OPTIONS.find((item) => item.code === countryCode) ??
     COUNTRY_OPTIONS[0];
 
-  const completePaidOrder = (paymentRef: string) => {
-    const cleanEmail = receiptEmail.trim();
-    const cleanName = cardHolderName.trim() || accountName;
-
-    ensureUserInAdminStore({
-      hoTen: cleanName,
-      email: cleanEmail,
-      vaiTro: "HocVien",
-    });
-
-    const updatedStore = placeDemoOrder({
-      subtotal,
-      discount,
-      total,
-      couponCode: appliedCode,
-      courseIds: checkoutCourses.map((course) => course.id),
-      buyerName: cleanName,
-      buyerEmail: cleanEmail,
-      paymentMethod: "STRIPE",
-      paymentRef,
-      billingCountry: selectedCountry.label,
-      status: "approved",
-    });
-
-    if (appliedCode && appliedCode !== "HOC10") {
-      incrementCouponUsage(appliedCode);
+  const handleApplyCoupon = async (overrideCode?: string) => {
+    const code = (overrideCode ?? couponInput).trim().toUpperCase();
+    if (!code) {
+      setAppliedCode(null);
+      setAppliedDiscount(0);
+      setActionError("Vui lòng nhập mã giảm giá.");
+      return;
+    }
+    if (auth.status !== "signed-in") {
+      setActionError("Vui lòng đăng nhập để kiểm tra và áp dụng mã giảm giá.");
+      return;
     }
 
-    const latestOrder = updatedStore.orders[updatedStore.orders.length - 1];
-    const query = new URLSearchParams({
-      orderId: latestOrder?.id ?? "",
-      paymentIntent: paymentRef,
-      email: cleanEmail,
-    });
-    router.push(`/checkout/success?${query.toString()}`);
+    setActionError("");
+    setIsValidatingCoupon(true);
+    try {
+      const res = await validateCouponApi({
+        maCode: code,
+        maKhoaHocIds: targetCourseIds,
+      });
+
+      const isValid = res.hopLe ?? res.valid ?? true;
+      if (!isValid) {
+        setAppliedCode(null);
+        setAppliedDiscount(0);
+        setActionError(res.message || `Mã giảm giá ${code} không hợp lệ.`);
+        return;
+      }
+
+      const rawDiscount =
+        Number(res.soTienGiam ?? res.discountAmount ?? 0) || 0;
+      const computedDiscount =
+        rawDiscount > 0
+          ? rawDiscount
+          : res.loaiGiamGia === "PhanTram" && res.giaTriGiam
+            ? Math.round((subtotal * res.giaTriGiam) / 100)
+            : Number(res.giaTriGiam ?? 0) || 0;
+
+      setCouponInput(code);
+      setAppliedCode(res.maCode ?? res.coupon?.maCode ?? code);
+      setAppliedDiscount(Math.min(subtotal, Math.max(0, computedDiscount)));
+    } catch (err) {
+      setAppliedCode(null);
+      setAppliedDiscount(0);
+      setActionError(
+        getFriendlyApiErrorMessage(err, `Không thể áp dụng mã ${code}.`),
+      );
+    } finally {
+      setIsValidatingCoupon(false);
+    }
   };
 
-  const handlePayClick = async () => {
+  const handleClearCoupon = () => {
+    setCouponInput("");
+    setAppliedCode(null);
+    setAppliedDiscount(0);
     setActionError("");
-    const cleanEmail = receiptEmail.trim();
-    const cleanName = cardHolderName.trim();
+  };
 
-    if (!cleanEmail || !EMAIL_REGEX.test(cleanEmail)) {
-      setActionError(
-        "Vui lòng nhập Email nhận thông báo & hóa đơn hợp lệ.",
-      );
+  const handleVnpayCheckout = async () => {
+    setActionError("");
+
+    if (auth.status !== "signed-in" || !auth.user) {
+      setActionError("Vui lòng đăng nhập tài khoản học viên trước khi thanh toán.");
       return;
     }
 
-    if (paymentMethod === "VNPAY") {
-      setIsSubmitting(true);
-      try {
-        ensureUserInAdminStore({
-          hoTen: accountName,
-          email: cleanEmail,
-          vaiTro: "HocVien",
-        });
-
-        const updatedStore = placeDemoOrder({
-          subtotal,
-          discount,
-          total,
-          couponCode: appliedCode,
-          courseIds: checkoutCourses.map((course) => course.id),
-          buyerName: accountName,
-          buyerEmail: cleanEmail,
-          paymentMethod: "VNPAY",
-          paymentRef: "VNPAY-PENDING",
-          billingCountry: selectedCountry.label,
-          status: "pending",
-        });
-
-        if (appliedCode && appliedCode !== "HOC10") {
-          incrementCouponUsage(appliedCode);
-        }
-
-        const pendingOrder = updatedStore.orders[updatedStore.orders.length - 1];
-        const response = await fetch("/api/vnpay/create-payment", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            orderId: pendingOrder.id,
-            amount: total,
-            orderInfo: `Thanh toan ${checkoutCourses.length} khoa hoc Udemy (${pendingOrder.id})`,
-            bankCode: vnpayBankCode,
-            locale: "vn",
-          }),
-        });
-
-        const data = (await response.json()) as {
-          paymentUrl?: string;
-          error?: string;
-        };
-
-        if (!response.ok || !data.paymentUrl) {
-          setActionError(
-            data.error || "Không thể khởi tạo cổng thanh toán VNPAY.",
-          );
-          setIsSubmitting(false);
-          return;
-        }
-
-        window.location.assign(data.paymentUrl);
-      } catch (vnpError) {
-        setActionError(getErrorMessage(vnpError));
-        setIsSubmitting(false);
-      }
-      return;
-    }
-
-    if (!cleanName) {
-      setActionError("Vui lòng nhập Tên trên thẻ trước khi thanh toán.");
-      return;
-    }
-
-    if (stripeEnabled) {
-      if (stripeFieldError) {
-        setActionError(stripeFieldError);
-        return;
-      }
-      if (!cardNumberComplete || !cardExpiryComplete || !cardCvcComplete) {
-        setActionError(
-          "Vui lòng nhập đầy đủ Số thẻ, Ngày hết hạn và mã CVC/CVV hợp lệ.",
-        );
-        return;
-      }
-      if (!stripe || !elements) {
-        setActionError("Cổng thanh toán Stripe đang khởi tạo, vui lòng thử lại.");
-        return;
-      }
-      const cardNumberElement = elements.getElement(CardNumberElement);
-      if (!cardNumberElement) {
-        setActionError("Không tìm thấy trường nhập số thẻ Stripe.");
-        return;
-      }
-
-      setIsSubmitting(true);
-      try {
-        const intentResponse = await fetch("/api/stripe/payment-intent", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            amount: total,
-            courseIds: checkoutCourses.map((c) => c.id),
-            courseTitles: checkoutCourses.map((c) => t(c.titleKey)),
-            buyerName: cleanName,
-            buyerEmail: cleanEmail,
-            billingCountry: selectedCountry.label,
-            couponCode: appliedCode,
-          }),
-        });
-
-        const intentData = (await intentResponse.json()) as {
-          clientSecret?: string;
-          paymentIntentId?: string;
-          error?: string;
-        };
-
-        if (!intentResponse.ok || !intentData.clientSecret) {
-          setActionError(
-            intentData.error || "Không thể khởi tạo giao dịch với Stripe.",
-          );
-          setIsSubmitting(false);
-          return;
-        }
-
-        const confirmResult = await stripe.confirmCardPayment(
-          intentData.clientSecret,
-          {
-            payment_method: {
-              card: cardNumberElement,
-              billing_details: {
-                name: cleanName,
-                email: cleanEmail,
-                address: {
-                  country: selectedCountry.code,
-                },
-              },
-            },
-          },
-        );
-
-        if (confirmResult.error) {
-          setActionError(translateStripeError(confirmResult.error));
-          setIsSubmitting(false);
-          return;
-        }
-
-        if (confirmResult.paymentIntent?.status !== "succeeded") {
-          setActionError(
-            "Giao dịch chưa được xác nhận thành công. Vui lòng thử lại.",
-          );
-          setIsSubmitting(false);
-          return;
-        }
-
-        const paymentIntentId =
-          confirmResult.paymentIntent.id ||
-          intentData.paymentIntentId ||
-          `pi_${Date.now()}`;
-        completePaidOrder(paymentIntentId);
-      } catch (payError) {
-        setActionError(getErrorMessage(payError));
-        setIsSubmitting(false);
-      }
-      return;
-    }
-
-    // Local validation fallback when Stripe keys are absent from .env
-    const digits = fallbackCardNumber.replace(/\s+/g, "");
-    if (digits.length < 13 || !/^\d+$/.test(digits)) {
-      setActionError("Số thẻ không hợp lệ. Vui lòng nhập đúng 16 chữ số trên thẻ.");
-      return;
-    }
-    if (!/^\d{2}\s*\/\s*\d{2}$/.test(fallbackExpiry.trim())) {
-      setActionError("Vui lòng nhập ngày hết hạn theo định dạng MM/YY.");
-      return;
-    }
-    if (!/^\d{3,4}$/.test(fallbackCvc.trim())) {
-      setActionError("Vui lòng nhập mã CVC/CVV gồm 3 hoặc 4 chữ số.");
+    if (targetCourseIds.length === 0) {
+      setActionError("Không có khóa học nào để thanh toán.");
       return;
     }
 
     setIsSubmitting(true);
     try {
-      completePaidOrder(
-        `STRIPE-DEMO-${digits.slice(-4)}-${Date.now().toString().slice(-5)}`,
+      // Bước 1: Tạo đơn hàng trên Backend (POST /orders)
+      const order = await createOrderApi({
+        maKhoaHocIds: targetCourseIds,
+        ...(appliedCode ? { maCode: appliedCode } : {}),
+      });
+
+      const finalTotal = Number(order.tongThanhToan ?? total) || 0;
+
+      // Đồng bộ đơn hàng vào store cục bộ để hiển thị xuyên suốt trên UI
+      let localOrderId: string | undefined;
+      try {
+        ensureUserInAdminStore({
+          hoTen: auth.user.name,
+          email: auth.user.email,
+          vaiTro: "HocVien",
+        });
+
+        const updatedStore = placeDemoOrder({
+          subtotal: Number(order.tongTienGoc ?? subtotal) || subtotal,
+          discount: Number(order.soTienGiam ?? discount) || discount,
+          total: finalTotal,
+          couponCode: appliedCode,
+          courseIds: targetCourseIds,
+          buyerName: auth.user.name,
+          buyerEmail: auth.user.email,
+          paymentMethod: "VNPAY",
+          paymentRef: order.maDonHangCode || String(order.maDonHang),
+          billingCountry: selectedCountry.label,
+          status:
+            finalTotal === 0 || order.trangThai === "DaThanhToan"
+              ? "approved"
+              : "pending",
+        });
+        localOrderId = updatedStore.orders[updatedStore.orders.length - 1]?.id;
+      } catch {
+        // Bỏ qua nếu khóa học đã tồn tại trong demo store
+      }
+
+      // Bước 2: Nếu đơn hàng 0đ hoặc backend đã tự động mở khóa học -> chuyển sang Khóa học của tôi
+      if (finalTotal === 0 || order.trangThai === "DaThanhToan") {
+        if (localOrderId) {
+          setStudentOrderStatus(
+            localOrderId,
+            "approved",
+            order.maDonHangCode || String(order.maDonHang),
+          );
+        }
+        router.push("/my-courses?checkout=success");
+        return;
+      }
+
+      // Bước 3: Khởi tạo đường dẫn thanh toán VNPay (POST /payments/vnpay/create)
+      const vnpayRes = await createVnpayPaymentApi({
+        maDonHangCode: order.maDonHangCode,
+        maDonHang: order.maDonHang,
+        ...(vnpayBankCode ? { bankCode: vnpayBankCode } : {}),
+        locale: vnpayLocale,
+      });
+
+      const gatewayUrl = vnpayRes.paymentUrl || vnpayRes.urlThanhToan || "";
+      if (!gatewayUrl) {
+        setActionError("Máy chủ không trả về đường dẫn thanh toán VNPay.");
+        setIsSubmitting(false);
+        return;
+      }
+
+      const maGiaoDich = vnpayRes.maGiaoDich || order.maDonHangCode;
+
+      const pendingMeta: PendingVnpayStorage = {
+        maGiaoDich,
+        maDonHang: order.maDonHang,
+        maDonHangCode: order.maDonHangCode,
+        localOrderId,
+        courseIds: targetCourseIds,
+        total: finalTotal,
+      };
+      window.localStorage.setItem(
+        VNPAY_PENDING_STORAGE_KEY,
+        JSON.stringify(pendingMeta),
       );
-    } catch (orderError) {
-      setActionError(getErrorMessage(orderError));
+
+      // Điều hướng thẳng sang cổng thanh toán VNPay thật (paymentUrl)
+      window.location.assign(gatewayUrl);
+    } catch (err) {
+      setActionError(
+        getFriendlyApiErrorMessage(
+          err,
+          "Không thể tạo đơn hàng hoặc khởi tạo cổng thanh toán VNPay.",
+        ),
+      );
       setIsSubmitting(false);
     }
   };
+
+  if (!store && !error) {
+    return (
+      <p className={styles.status} role="status">
+        Đang tải đơn hàng...
+      </p>
+    );
+  }
+
+  if (checkoutCourses.length === 0) {
+    return (
+      <section className={styles.empty}>
+        {error ? (
+          <p className={styles.error} role="alert">
+            {error}
+          </p>
+        ) : (
+          <>
+            <h2>Chưa có khóa học để thanh toán</h2>
+            <p>Thêm khóa học vào giỏ hàng trước khi tiếp tục.</p>
+            <Link className={styles.primaryLink} href="/cart">
+              Quay lại giỏ hàng
+            </Link>
+          </>
+        )}
+      </section>
+    );
+  }
+
+  const loginRedirectUrl = `/login?redirect=${encodeURIComponent(
+    `/checkout?courseIds=${targetCourseIds.join(",")}`,
+  )}`;
 
   return (
     <div className={styles.layout}>
       <div className={styles.leftColumn}>
         <h1 className={styles.pageTitle}>Thanh toán</h1>
+
+        {auth.status !== "signed-in" && (
+          <div className={styles.error} role="alert">
+            Bạn cần đăng nhập tài khoản học viên để tạo đơn hàng và thanh toán qua VNPay.{" "}
+            <Link
+              href={loginRedirectUrl}
+              style={{ fontWeight: 700, textDecoration: "underline", color: "#5624d0" }}
+            >
+              Đăng nhập ngay
+            </Link>
+          </div>
+        )}
 
         <section className={styles.section}>
           <h2 className={styles.sectionTitle}>Địa chỉ thanh toán</h2>
@@ -453,15 +369,15 @@ function CheckoutFormBody({
               value={countryCode}
               onChange={(event) => setCountryCode(event.target.value)}
             >
-              {COUNTRY_OPTIONS.map((country) => (
-                <option key={country.code} value={country.code}>
-                  {country.label}
+              {COUNTRY_OPTIONS.map((option) => (
+                <option key={option.code} value={option.code}>
+                  {option.label}
                 </option>
               ))}
             </select>
           </div>
           <p className={styles.taxNote}>
-            Theo quy định của pháp luật, Udemy có nghĩa vụ thu các loại thuế giao dịch áp dụng cho các giao dịch mua hàng được thực hiện tại một số khu vực thuế nhất định.
+            Theo quy định hiện hành, thông tin thanh toán được xử lý bảo mật thông qua cổng thanh toán quốc gia VNPay.
           </p>
         </section>
 
@@ -469,250 +385,120 @@ function CheckoutFormBody({
           <div className={styles.sectionHeaderRow}>
             <h2 className={styles.sectionTitle}>Phương thức thanh toán</h2>
             <span className={styles.secureLabel}>
-              An toàn và được mã hóa <LockOutlinedIcon />
+              An toàn và được mã hóa <LockOutlinedIcon fontSize="small" />
             </span>
           </div>
 
-          <div className={styles.cardPanel} role="radiogroup" aria-label="Phương thức thanh toán">
-            <button
-              type="button"
-              role="radio"
-              aria-checked={paymentMethod === "STRIPE"}
-              className={styles.cardPanelHeader}
-              onClick={() => {
-                setPaymentMethod("STRIPE");
-                setActionError("");
-              }}
-            >
+          <div className={styles.cardPanel}>
+            <div className={styles.cardPanelHeader}>
               <div className={styles.cardHeaderLeft}>
                 <span className={styles.radioCircle} aria-hidden="true">
-                  {paymentMethod === "STRIPE" && (
-                    <span className={styles.radioCircleDot} />
-                  )}
+                  <span className={styles.radioCircleDot} />
                 </span>
                 <span className={styles.cardMethodTitle}>
-                  <CreditCardOutlinedIcon fontSize="small" />
-                  Thẻ
+                  <span className={styles.vnpayBadge}>VNPAY</span>
+                  Cổng thanh toán VNPAY
                 </span>
               </div>
-              <CardBrandBadges />
-            </button>
+              <span className={styles.vnpaySubTag}>VNPAY-QR · ATM nội địa · Thẻ quốc tế</span>
+            </div>
 
-            {paymentMethod === "STRIPE" && (
-              <div className={styles.cardPanelBody}>
+            <div className={styles.cardPanelBody}>
+              <div className={styles.cardInputRow}>
                 <div className={styles.cardField}>
-                  <label htmlFor="card-number-input">Số thẻ</label>
-                  {stripeEnabled ? (
-                    <div className={styles.stripeElementBox}>
-                      <CardNumberElement
-                        options={{
-                          ...STRIPE_ELEMENT_OPTIONS,
-                          showIcon: true,
-                          placeholder: "1234 5678 9012 3456",
-                        }}
-                        onChange={(event) => {
-                          setCardNumberComplete(event.complete);
-                          setStripeFieldError(
-                            event.error ? translateStripeError(event.error) : "",
-                          );
-                        }}
-                      />
-                    </div>
-                  ) : (
-                    <input
-                      id="card-number-input"
-                      className={styles.cardInput}
-                      type="text"
-                      inputMode="numeric"
-                      autoComplete="off"
-                      placeholder="1234 5678 9012 3456"
-                      value={fallbackCardNumber}
-                      onChange={(e) => setFallbackCardNumber(e.target.value)}
-                    />
-                  )}
-                </div>
-
-                <div className={styles.cardInputRow}>
-                  <div className={styles.cardField}>
-                    <label htmlFor="card-expiry-input">Ngày hết hạn</label>
-                    {stripeEnabled ? (
-                      <div className={styles.stripeElementBox}>
-                        <CardExpiryElement
-                          options={{
-                            ...STRIPE_ELEMENT_OPTIONS,
-                            placeholder: "MM/YY",
-                          }}
-                          onChange={(event) => {
-                            setCardExpiryComplete(event.complete);
-                            setStripeFieldError(
-                              event.error ? translateStripeError(event.error) : "",
-                            );
-                          }}
-                        />
-                      </div>
-                    ) : (
-                      <input
-                        id="card-expiry-input"
-                        className={styles.cardInput}
-                        type="text"
-                        inputMode="numeric"
-                        autoComplete="off"
-                        placeholder="MM/YY"
-                        value={fallbackExpiry}
-                        onChange={(e) => setFallbackExpiry(e.target.value)}
-                      />
-                    )}
-                  </div>
-
-                  <div className={styles.cardField}>
-                    <label htmlFor="card-cvc-input">CVC/CVV</label>
-                    {stripeEnabled ? (
-                      <div className={styles.stripeElementBox}>
-                        <CardCvcElement
-                          options={{
-                            ...STRIPE_ELEMENT_OPTIONS,
-                            placeholder: "CVC",
-                          }}
-                          onChange={(event) => {
-                            setCardCvcComplete(event.complete);
-                            setStripeFieldError(
-                              event.error ? translateStripeError(event.error) : "",
-                            );
-                          }}
-                        />
-                      </div>
-                    ) : (
-                      <input
-                        id="card-cvc-input"
-                        className={styles.cardInput}
-                        type="text"
-                        inputMode="numeric"
-                        autoComplete="off"
-                        placeholder="CVC"
-                        value={fallbackCvc}
-                        onChange={(e) => setFallbackCvc(e.target.value)}
-                      />
-                    )}
-                  </div>
-                </div>
-
-                <div className={styles.cardField}>
-                  <label htmlFor="receipt-email">
-                    Email nhận thông báo & hóa đơn
+                  <label htmlFor="vnpay-bank-code">
+                    Phương thức / Ngân hàng trên VNPay
                   </label>
-                  <input
-                    id="receipt-email"
-                    className={styles.cardInput}
-                    type="email"
-                    required
-                    autoComplete="off"
-                    placeholder="name@example.com"
-                    value={receiptEmail}
-                    onChange={(e) => setReceiptEmail(e.target.value)}
-                  />
+                  <select
+                    id="vnpay-bank-code"
+                    className={styles.countrySelect}
+                    value={vnpayBankCode}
+                    onChange={(e) => setVnpayBankCode(e.target.value)}
+                  >
+                    <option value="NCB">Ngân hàng NCB (Thẻ test Sandbox)</option>
+                    <option value="">Chọn trực tiếp trên cổng VNPay</option>
+                    <option value="VNPAYQR">Ứng dụng hỗ trợ VNPAY-QR</option>
+                    <option value="VNBANK">Thẻ ATM / Tài khoản ngân hàng nội địa</option>
+                    <option value="INTCARD">Thẻ thanh toán quốc tế (Visa / Mastercard)</option>
+                  </select>
                 </div>
 
                 <div className={styles.cardField}>
-                  <label htmlFor="card-holder-name">Tên trên thẻ</label>
-                  <input
-                    id="card-holder-name"
-                    className={styles.cardInput}
-                    type="text"
-                    required
-                    autoComplete="off"
-                    placeholder="Tên trên thẻ"
-                    value={cardHolderName}
-                    onChange={(e) => setCardHolderName(e.target.value)}
-                  />
+                  <label htmlFor="vnpay-locale">Ngôn ngữ giao diện VNPay</label>
+                  <select
+                    id="vnpay-locale"
+                    className={styles.countrySelect}
+                    value={vnpayLocale}
+                    onChange={(e) =>
+                      setVnpayLocale(e.target.value === "en" ? "en" : "vn")
+                    }
+                  >
+                    <option value="vn">Tiếng Việt (vn)</option>
+                    <option value="en">English (en)</option>
+                  </select>
                 </div>
-
-                <label className={styles.saveCardCheckbox}>
-                  <input
-                    type="checkbox"
-                    checked={saveCard}
-                    onChange={(e) => setSaveCard(e.target.checked)}
-                  />
-                  <span>Lưu thẻ này cẩn thận để sử dụng cho lần mua hàng sau.</span>
-                </label>
-
-                {error && (
-                  <p className={styles.error} role="alert">
-                    {error}
-                  </p>
-                )}
               </div>
-            )}
 
-            <div className={styles.paymentDivider}>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={paymentMethod === "VNPAY"}
-                className={styles.cardPanelHeader}
-                onClick={() => {
-                  setPaymentMethod("VNPAY");
-                  setActionError("");
-                }}
-              >
-                <div className={styles.cardHeaderLeft}>
-                  <span className={styles.radioCircle} aria-hidden="true">
-                    {paymentMethod === "VNPAY" && (
-                      <span className={styles.radioCircleDot} />
-                    )}
-                  </span>
-                  <span className={styles.cardMethodTitle}>
-                    <span className={styles.vnpayBadge}>VNPAY</span>
-                    Cổng thanh toán VNPAY
-                  </span>
+              <div className={styles.vnpayHintBox}>
+                <div className={styles.cardFieldLabelRow} style={{ marginBottom: 8 }}>
+                  <strong style={{ color: "#1c1d1f" }}>
+                    Thông tin thẻ test VNPay Sandbox (Ngân hàng NCB)
+                  </strong>
+                  <button
+                    type="button"
+                    className={styles.fillTestCardBtn}
+                    onClick={() => {
+                      setVnpayBankCode("NCB");
+                      if (typeof navigator !== "undefined" && navigator.clipboard) {
+                        void navigator.clipboard
+                          .writeText("9704198526191432198")
+                          .then(() => {
+                            setCopiedCardNumber(true);
+                            window.setTimeout(() => setCopiedCardNumber(false), 2000);
+                          })
+                          .catch(() => {});
+                      }
+                    }}
+                  >
+                    {copiedCardNumber
+                      ? "Đã sao chép số thẻ!"
+                      : "Chọn NCB & Sao chép số thẻ"}
+                  </button>
                 </div>
-                <span className={styles.vnpaySubTag}>VNPAY-QR · ATM nội địa</span>
-              </button>
-
-              {paymentMethod === "VNPAY" && (
-                <div className={styles.cardPanelBody}>
-                  <div className={styles.cardField}>
-                    <label htmlFor="vnpay-email">
-                      Email nhận thông báo & hóa đơn
-                    </label>
-                    <input
-                      id="vnpay-email"
-                      className={styles.cardInput}
-                      type="email"
-                      required
-                      autoComplete="off"
-                      placeholder="name@example.com"
-                      value={receiptEmail}
-                      onChange={(e) => setReceiptEmail(e.target.value)}
-                    />
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
+                    gap: "6px 14px",
+                    fontSize: "12.5px",
+                    color: "#1e293b",
+                  }}
+                >
+                  <div>
+                    Ngân hàng: <strong>NCB</strong>
                   </div>
-
-                  <div className={styles.cardField}>
-                    <label htmlFor="vnpay-bank-code">
-                      Hình thức thanh toán qua VNPAY
-                    </label>
-                    <select
-                      id="vnpay-bank-code"
-                      className={styles.countrySelect}
-                      value={vnpayBankCode}
-                      onChange={(e) => setVnpayBankCode(e.target.value)}
-                    >
-                      <option value="">Chọn trên cổng thanh toán VNPAY</option>
-                      <option value="VNPAYQR">Ứng dụng hỗ trợ VNPAY-QR</option>
-                      <option value="VNBANK">Thẻ ATM / Tài khoản ngân hàng nội địa</option>
-                      <option value="INTCARD">Thẻ thanh toán quốc tế qua VNPAY</option>
-                    </select>
+                  <div>
+                    Số thẻ: <strong>9704198526191432198</strong>
                   </div>
-
-                  <div className={styles.vnpayHintBox}>
-                    Bạn sẽ được chuyển sang cổng thanh toán VNPAY an toàn để quét mã QR hoặc nhập thông tin thẻ ngân hàng nội địa. Khóa học sẽ được mở ngay sau khi giao dịch thành công.
+                  <div>
+                    Tên chủ thẻ: <strong>NGUYEN VAN A</strong>
                   </div>
-
-                  {error && (
-                    <p className={styles.error} role="alert">
-                      {error}
-                    </p>
-                  )}
+                  <div>
+                    Ngày phát hành: <strong>07/15</strong>
+                  </div>
+                  <div>
+                    Mật khẩu OTP: <strong>123456</strong>
+                  </div>
                 </div>
+                <p style={{ marginTop: 8, marginBottom: 0, fontSize: "12px", color: "#475569" }}>
+                  Bấm Thanh toán để chuyển sang cổng VNPay Sandbox, nhập thông tin thẻ trên và quay về trang kết quả tự động.
+                </p>
+              </div>
+
+              {error && (
+                <p className={styles.error} role="alert">
+                  {error}
+                </p>
               )}
             </div>
           </div>
@@ -735,7 +521,7 @@ function CheckoutFormBody({
                     unoptimized
                   />
                   <div className={styles.courseMeta}>
-                    <strong>{t(course.titleKey)}</strong>
+                    <strong>{course.customTitle ?? t(course.titleKey)}</strong>
                     <span>{course.instructor}</span>
                   </div>
                 </div>
@@ -781,18 +567,59 @@ function CheckoutFormBody({
               <input
                 id="coupon-code"
                 value={couponInput}
-                onChange={(event) => onCouponInputChange(event.target.value)}
-                placeholder="Nhập HOC10, UDEMY10, WELCOME50K"
+                onChange={(event) => setCouponInput(event.target.value)}
+                placeholder="Nhập mã giảm giá (ví dụ: SALE20)"
                 autoComplete="off"
               />
-              <button type="button" onClick={onApplyCoupon}>
-                Áp dụng
+              <button
+                type="button"
+                disabled={isValidatingCoupon}
+                onClick={() => void handleApplyCoupon()}
+              >
+                {isValidatingCoupon ? "Đang kiểm..." : "Áp dụng"}
               </button>
             </div>
             {appliedCode && (
               <p className={styles.success} role="status">
-                Đã áp dụng mã {appliedCode}: giảm {formatPrice(discount)}.
+                Đã áp dụng mã {appliedCode}: giảm {formatPrice(discount)}.{" "}
+                <button
+                  type="button"
+                  onClick={handleClearCoupon}
+                  style={{
+                    border: 0,
+                    background: "transparent",
+                    color: "#8b1e1e",
+                    textDecoration: "underline",
+                    cursor: "pointer",
+                    fontSize: 12,
+                  }}
+                >
+                  Gỡ mã
+                </button>
               </p>
+            )}
+            {availableCoupons.length > 0 && (
+              <div style={{ marginTop: 8, display: "flex", flexWrap: "wrap", gap: 6 }}>
+                {availableCoupons.slice(0, 4).map((cp) => (
+                  <button
+                    key={cp.maCode}
+                    type="button"
+                    onClick={() => void handleApplyCoupon(cp.maCode)}
+                    style={{
+                      padding: "3px 8px",
+                      border: "1px dashed #5624d0",
+                      borderRadius: 4,
+                      background: "#f7f5ff",
+                      color: "#5624d0",
+                      fontSize: 11,
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    Dùng {cp.maCode}
+                  </button>
+                ))}
+              </div>
             )}
           </div>
 
@@ -804,15 +631,17 @@ function CheckoutFormBody({
           <button
             className={styles.primaryButton}
             type="button"
-            disabled={isSubmitting}
+            disabled={isSubmitting || auth.status !== "signed-in"}
             aria-busy={isSubmitting}
-            onClick={handlePayClick}
+            onClick={() => void handleVnpayCheckout()}
           >
             <LockOutlinedIcon fontSize="small" />
             <span>
               {isSubmitting
-                ? "Đang xử lý thanh toán..."
-                : `Thanh toán ${formatPrice(total)}`}
+                ? "Đang chuyển sang cổng VNPay..."
+                : total === 0
+                  ? "Đăng ký khóa học miễn phí"
+                  : `Thanh toán ${formatPrice(total)} qua VNPay`}
             </span>
           </button>
 
@@ -823,208 +652,5 @@ function CheckoutFormBody({
         </div>
       </aside>
     </div>
-  );
-}
-
-export default function CheckoutContent() {
-  const searchParams = useSearchParams();
-  const auth = useAuthSession();
-  const { store: adminStore } = useAdminStore();
-  const { store, error: loadError } = useStudentStore();
-
-  const [stripeConfigured, setStripeConfigured] = useState(false);
-  const [stripePromise, setStripePromise] =
-    useState<Promise<Stripe | null> | null>(null);
-
-  const [couponInput, setCouponInput] = useState("");
-  const [appliedCode, setAppliedCode] = useState<string | null>(null);
-  const [appliedDiscount, setAppliedDiscount] = useState(0);
-  const [actionError, setActionError] = useState("");
-  const error = actionError || loadError || "";
-
-  useEffect(() => {
-    let isMounted = true;
-    fetch("/api/stripe/payment-intent")
-      .then((res) => res.json())
-      .then((data: { configured?: boolean; publishableKey?: string | null }) => {
-        if (!isMounted) return;
-        if (data.configured && data.publishableKey) {
-          setStripeConfigured(true);
-          setStripePromise(loadStripe(data.publishableKey));
-        } else {
-          setStripeConfigured(false);
-          setStripePromise(null);
-        }
-      })
-      .catch(() => {
-        if (!isMounted) return;
-        setStripeConfigured(false);
-        setStripePromise(null);
-      });
-
-    return () => {
-      isMounted = false;
-    };
-  }, []);
-
-  const courseIdsParam = searchParams.get("courseIds");
-
-  const targetCourseIds = useMemo(() => {
-    if (courseIdsParam !== null) {
-      return courseIdsParam
-        .split(",")
-        .map((id) => id.trim())
-        .filter((id) => id !== "")
-        .map(Number)
-        .filter((courseId) => Number.isSafeInteger(courseId) && courseId > 0);
-    }
-    return store?.cartCourseIds ?? [];
-  }, [courseIdsParam, store]);
-
-  const checkoutCourses = useMemo(
-    () =>
-      targetCourseIds
-        .map((courseId) => courses.find((course) => course.id === courseId))
-        .filter(
-          (course): course is (typeof courses)[number] => course !== undefined,
-        ),
-    [targetCourseIds],
-  );
-
-  const originalSubtotal = checkoutCourses.reduce(
-    (sum, course) => sum + parseOldPriceAmount(course.oldPrice, course.priceAmount),
-    0,
-  );
-  const subtotal = checkoutCourses.reduce(
-    (sum, course) => sum + course.priceAmount,
-    0,
-  );
-  const catalogDiscount = Math.max(0, originalSubtotal - subtotal);
-  const catalogDiscountPercent =
-    originalSubtotal > 0
-      ? Math.round((catalogDiscount / originalSubtotal) * 100)
-      : 0;
-
-  const discount = appliedCode ? Math.min(subtotal, appliedDiscount) : 0;
-  const total = Math.max(0, subtotal - discount);
-
-  const applyCoupon = () => {
-    const code = couponInput.trim().toUpperCase();
-    if (!code) {
-      setAppliedCode(null);
-      setAppliedDiscount(0);
-      setActionError("Vui lòng nhập mã giảm giá.");
-      return;
-    }
-
-    if (code === "HOC10") {
-      setAppliedCode("HOC10");
-      setAppliedDiscount(Math.round(subtotal * 0.1));
-      setActionError("");
-      return;
-    }
-
-    const adminCoupon = adminStore?.coupons.find(
-      (item) => item.maCode.toUpperCase() === code,
-    );
-    if (!adminCoupon) {
-      setAppliedCode(null);
-      setAppliedDiscount(0);
-      setActionError(
-        "Mã không hợp lệ. Hãy thử HOC10 hoặc mã giảm giá từ Admin (ví dụ: UDEMY10, WELCOME50K).",
-      );
-      return;
-    }
-
-    if (!adminCoupon.dangHoatDong) {
-      setAppliedCode(null);
-      setAppliedDiscount(0);
-      setActionError(`Mã ${adminCoupon.maCode} hiện đang tạm ngừng áp dụng.`);
-      return;
-    }
-
-    const today = new Date().toISOString().slice(0, 10);
-    if (today < adminCoupon.ngayBatDau || today > adminCoupon.ngayKetThuc) {
-      setAppliedCode(null);
-      setAppliedDiscount(0);
-      setActionError(
-        `Mã ${adminCoupon.maCode} chỉ có hiệu lực từ ${adminCoupon.ngayBatDau} đến ${adminCoupon.ngayKetThuc}.`,
-      );
-      return;
-    }
-
-    if (
-      adminCoupon.soLuongSuDung !== null &&
-      adminCoupon.soLanDaSuDung >= adminCoupon.soLuongSuDung
-    ) {
-      setAppliedCode(null);
-      setAppliedDiscount(0);
-      setActionError(`Mã ${adminCoupon.maCode} đã hết lượt sử dụng.`);
-      return;
-    }
-
-    if (subtotal < adminCoupon.donHangToiThieu) {
-      setAppliedCode(null);
-      setAppliedDiscount(0);
-      setActionError(
-        `Đơn hàng tối thiểu ${formatPrice(adminCoupon.donHangToiThieu)} để dùng mã ${adminCoupon.maCode}.`,
-      );
-      return;
-    }
-
-    const nextDiscount = computeCouponDiscount(adminCoupon, subtotal);
-    setAppliedCode(adminCoupon.maCode);
-    setAppliedDiscount(nextDiscount);
-    setActionError("");
-  };
-
-  if (!store && !error) {
-    return (
-      <p className={styles.status} role="status">
-        Đang tải đơn hàng...
-      </p>
-    );
-  }
-
-  if (checkoutCourses.length === 0) {
-    return (
-      <section className={styles.empty}>
-        {error ? (
-          <p className={styles.error} role="alert">
-            {error}
-          </p>
-        ) : (
-          <>
-            <h2>Chưa có khóa học để thanh toán</h2>
-            <p>Thêm khóa học vào giỏ hàng trước khi tiếp tục.</p>
-            <Link className={styles.primaryLink} href="/cart">
-              Quay lại giỏ hàng
-            </Link>
-          </>
-        )}
-      </section>
-    );
-  }
-
-  return (
-    <Elements stripe={stripePromise}>
-      <CheckoutFormBody
-        stripeEnabled={stripeConfigured && stripePromise !== null}
-        checkoutCourses={checkoutCourses}
-        subtotal={subtotal}
-        originalSubtotal={originalSubtotal}
-        catalogDiscount={catalogDiscount}
-        catalogDiscountPercent={catalogDiscountPercent}
-        discount={discount}
-        total={total}
-        couponInput={couponInput}
-        appliedCode={appliedCode}
-        onCouponInputChange={setCouponInput}
-        onApplyCoupon={applyCoupon}
-        error={error}
-        setActionError={setActionError}
-        accountName={auth.user?.name || "Học viên"}
-      />
-    </Elements>
   );
 }

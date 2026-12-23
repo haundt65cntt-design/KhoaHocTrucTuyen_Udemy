@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import {
+  Alert,
   Box,
   Container,
   Typography,
@@ -22,6 +23,8 @@ import {
 } from "@mui/icons-material";
 import { ensureUserInAdminStore } from "../../../lib/admin-store";
 import { useAuthSession } from "../../../lib/use-auth-session";
+import { getFriendlyApiErrorMessage } from "../../../services/api";
+import { getUserProfile, updateUserProfile } from "../../../services/users-api";
 
 const defaultProfile = {
   fullName: "Đoàn Anh Thái",
@@ -40,6 +43,11 @@ export default function InstructorProfilePage() {
   const auth = useAuthSession();
   const [profile, setProfile] = useState(defaultProfile);
   const [skillInput, setSkillInput] = useState(""); // State lưu giá trị ô nhập kỹ năng mới
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveAlert, setSaveAlert] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
 
   useEffect(() => {
     const task = window.setTimeout(() => {
@@ -55,6 +63,29 @@ export default function InstructorProfilePage() {
 
     return () => window.clearTimeout(task);
   }, []);
+
+  useEffect(() => {
+    if (auth.status !== "signed-in") {
+      return;
+    }
+    let cancelled = false;
+    getUserProfile()
+      .then((serverProfile) => {
+        if (cancelled) return;
+        setProfile((prev) => ({
+          ...prev,
+          fullName: serverProfile.hoTen || prev.fullName,
+          bio: serverProfile.gioiThieu ?? prev.bio,
+          avatarImage: serverProfile.anhDaiDien || prev.avatarImage,
+        }));
+      })
+      .catch(() => {
+        // Giữ dữ liệu cục bộ nếu không tải được từ backend
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [auth.status, auth.user?.id]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     const { name, value } = e.target;
@@ -96,16 +127,43 @@ export default function InstructorProfilePage() {
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    localStorage.setItem("instructor_profile", JSON.stringify(profile));
-    ensureUserInAdminStore({
-      hoTen: profile.fullName,
-      email: auth.user?.email || "instructor@udemy-demo.vn",
-      vaiTro: "GiangVien",
-      gioiThieu: profile.bio,
-    });
-    alert("Đã lưu thay đổi hồ sơ thành công và đồng bộ với quản trị viên!");
+    setSaveAlert(null);
+    setIsSaving(true);
+    try {
+      localStorage.setItem("instructor_profile", JSON.stringify(profile));
+      if (auth.status === "signed-in") {
+        const remoteAvatar = /^https?:\/\/.+/i.test(profile.avatarImage.trim())
+          ? profile.avatarImage.trim().slice(0, 500)
+          : undefined;
+        await updateUserProfile({
+          hoTen: profile.fullName.trim().slice(0, 100),
+          gioiThieu: profile.bio.trim().slice(0, 1000),
+          ...(remoteAvatar ? { anhDaiDien: remoteAvatar } : {}),
+        });
+      }
+      ensureUserInAdminStore({
+        hoTen: profile.fullName,
+        email: auth.user?.email || "instructor@udemy-demo.vn",
+        vaiTro: "GiangVien",
+        gioiThieu: profile.bio,
+      });
+      setSaveAlert({
+        type: "success",
+        text: "Đã lưu hồ sơ giảng viên và đồng bộ lên máy chủ thành công!",
+      });
+    } catch (error) {
+      setSaveAlert({
+        type: "error",
+        text: getFriendlyApiErrorMessage(
+          error,
+          "Không thể cập nhật hồ sơ lên máy chủ.",
+        ),
+      });
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -113,6 +171,11 @@ export default function InstructorProfilePage() {
       <Typography variant="h4" sx={{ fontWeight: "bold", mb: 3, color: "#1c1d1f" }}>
         Hồ sơ Giảng viên
       </Typography>
+      {saveAlert && (
+        <Alert severity={saveAlert.type} sx={{ mb: 2 }}>
+          {saveAlert.text}
+        </Alert>
+      )}
 
       <Paper component="form" onSubmit={handleSubmit} elevation={0} sx={{ border: "1px solid #d1d7dc", borderRadius: 2, overflow: "hidden" }}>
         
@@ -362,6 +425,7 @@ export default function InstructorProfilePage() {
                 type="submit"
                 variant="contained"
                 startIcon={<SaveIcon />}
+                disabled={isSaving}
                 sx={{ 
                   bgcolor: "#a435f0", 
                   "&:hover": { bgcolor: "#8715d1" }, 
@@ -370,7 +434,7 @@ export default function InstructorProfilePage() {
                   px: 4 
                 }}
               >
-                Lưu thay đổi hồ sơ
+                {isSaving ? "Đang lưu..." : "Lưu thay đổi hồ sơ"}
               </Button>
             </Box>
 

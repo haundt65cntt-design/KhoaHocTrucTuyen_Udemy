@@ -3,15 +3,19 @@
 import React, { Suspense } from "react";
 import { notFound, useParams } from "next/navigation";
 import StudentShell from "../../../components/student-shell";
-import { courseDetails, courses } from "../../../lib/course-catalog";
-import { useLocalCatalogCourse } from "../../../lib/use-catalog-courses";
+import { useResolvedCourse } from "../../../lib/use-catalog-courses";
 import CourseLearning from "./course-learning";
 
-function LocalCourseLearning({ courseId }: { courseId: string }) {
-  const { course, details, resolvedMedia, ready } =
-    useLocalCatalogCourse(courseId);
+function LearningContentInner() {
+  const params = useParams<{ id: string }>();
+  const id = String(params?.id ?? "");
+  const { course, details, resolvedMedia, ready } = useResolvedCourse(id);
 
-  if (!ready) {
+  if (!id) {
+    notFound();
+  }
+
+  if (!ready && (!course || !details)) {
     return <p role="status">Đang tải bài học...</p>;
   }
 
@@ -26,27 +30,6 @@ function LocalCourseLearning({ courseId }: { courseId: string }) {
       resolvedMedia={resolvedMedia}
     />
   );
-}
-
-function LearningContentInner() {
-  const params = useParams<{ id: string }>();
-  const id = String(params?.id ?? "");
-  const courseId = Number(id);
-
-  if (Number.isSafeInteger(courseId)) {
-    const course = courses.find((item) => item.id === courseId);
-    const details = course ? courseDetails[course.id] : undefined;
-
-    if (course && details) {
-      return <CourseLearning course={course} details={details} />;
-    }
-  }
-
-  if (!id) {
-    notFound();
-  }
-
-  return <LocalCourseLearning courseId={id} />;
 }
 
 export default function LearningPage() {

@@ -32,10 +32,20 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { saveMedia } from "../../../../lib/media-store";
+import { slugifyVietnamese } from "../../../../lib/admin-store";
 import { useAuthSession } from "../../../../lib/use-auth-session";
 import { INSTRUCTOR_COURSES_EVENT } from "../../../../lib/use-catalog-courses";
+import { getFriendlyApiErrorMessage } from "../../../../services/api";
 import {
-  getLessonPlayback,
+  getCategories,
+  type BackendCategory,
+} from "../../../../services/categories-api";
+import { createCourseApi } from "../../../../services/courses-api";
+import {
+  createCourseSection,
+  createSectionLesson,
+} from "../../../../services/curriculum-api";
+import {
   uploadAndProcessLessonVideo,
   type VideoStatus,
 } from "../../../../services/vod-api";
@@ -58,7 +68,6 @@ const categories = [
 
 interface LectureItem {
   id: string;
-  vodLessonId?: string;
   videoStatus?: VideoStatus;
   uploadProgress?: number;
   vodError?: string;
@@ -82,20 +91,51 @@ export default function CreateCoursePage() {
   const router = useRouter();
   const auth = useAuthSession();
 
+  const [backendCategories, setBackendCategories] = useState<BackendCategory[]>(
+    [],
+  );
   const [formData, setFormData] = useState({
     title: "",
-    category: "Phát triển/Lập trình",
+    slug: "",
+    maDanhMuc: 1,
+    category: "Lập trình",
     language: "Tiếng Việt",
-    level: "Mọi trình độ",
+    level: "Co ban",
     price: "",
     originalPrice: "",
+    coverImageUrl: "",
     description: "",
   });
 
   const [isSaving, setIsSaving] = useState(false);
+  const [saveStatusText, setSaveStatusText] = useState("");
+  const [saveUploadPercent, setSaveUploadPercent] = useState<number | null>(
+    null,
+  );
   const [saveError, setSaveError] = useState("");
   const [thumbnailFile, setThumbnailFile] = useState<File | null>(null);
   const [thumbnailPreviewUrl, setThumbnailPreviewUrl] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    getCategories()
+      .then((list) => {
+        if (cancelled || list.length === 0) return;
+        setBackendCategories(list);
+        setFormData((prev) => {
+          const matched = list.find((c) => c.maDanhMuc === prev.maDanhMuc) ?? list[0];
+          return {
+            ...prev,
+            maDanhMuc: matched.maDanhMuc,
+            category: matched.tenDanhMuc,
+          };
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -387,7 +427,6 @@ export default function CreateCoursePage() {
       previewUrls.forEach((url) => URL.revokeObjectURL(url));
     };
   }, []);
-
   const parseDurationToSeconds = (value: string) => {
     const parts = value.split(":").map((part) => Number(part.trim()));
     if (parts.some((n) => !Number.isFinite(n) || n < 0)) return undefined;
@@ -396,210 +435,185 @@ export default function CreateCoursePage() {
     return undefined;
   };
 
-  const pollVodStatus = (
+  const patchLectureState = (
     sectionId: string,
     lectureId: string,
-    vodLessonId: string,
+    patch: Partial<LectureItem>,
   ) => {
-    const timerId = window.setTimeout(async () => {
-      try {
-        const playback = await getLessonPlayback(vodLessonId);
-        setSections((prev) =>
-          prev.map((s) =>
-            s.id === sectionId
-              ? {
-                ...s,
-                lectures: s.lectures.map((l) =>
-                  l.id === lectureId
-                    ? {
-                      ...l,
-                      videoStatus: playback.videoStatus,
-                      videoUrl:
-                        playback.videoStatus === "READY" &&
-                          playback.manifestUrl
-                          ? playback.manifestUrl
-                          : l.videoUrl,
-                    }
-                    : l
-                ),
-              }
-              : s
-          )
-        );
-
-        if (
-          playback.videoStatus === "UPLOADING" ||
-          playback.videoStatus === "PROCESSING"
-        ) {
-          pollVodStatus(sectionId, lectureId, vodLessonId);
-        }
-      } catch {
-        // Keep current status if user lacks student enrollment or transient error occurs during polling
-      }
-    }, 4000);
-    pollTimersRef.current.push(timerId);
-  };
-
-  const handleVodUpload = async (sectionId: string, lectureId: string) => {
-    const targetLecture = sections
-      .find((s) => s.id === sectionId)
-      ?.lectures.find((l) => l.id === lectureId);
-    const vodLessonId = targetLecture?.vodLessonId?.trim();
-    if (!targetLecture?.videoFile || !vodLessonId) {
-      return;
-    }
-
-    const patchLecture = (patch: Partial<LectureItem>) => {
-      setSections((prev) =>
-        prev.map((s) =>
-          s.id === sectionId
-            ? {
+    setSections((prev) =>
+      prev.map((s) =>
+        s.id === sectionId
+          ? {
               ...s,
               lectures: s.lectures.map((l) =>
-                l.id === lectureId ? { ...l, ...patch } : l
+                l.id === lectureId ? { ...l, ...patch } : l,
               ),
             }
-            : s
-        )
-      );
-    };
-
-    patchLecture({
-      vodError: "",
-      uploadProgress: 0,
-      videoStatus: "UPLOADING",
-    });
-
-    try {
-      await uploadAndProcessLessonVideo({
-        lessonId: vodLessonId,
-        file: targetLecture.videoFile,
-        durationSeconds: parseDurationToSeconds(targetLecture.duration),
-        onStatusChange: (status) => patchLecture({ videoStatus: status }),
-        onProgress: (percent) => patchLecture({ uploadProgress: percent }),
-      });
-      patchLecture({
-        videoStatus: "PROCESSING",
-        uploadProgress: 100,
-        videoUrl: `/vod/lessons/${encodeURIComponent(vodLessonId)}/hls/master.m3u8`,
-      });
-      pollVodStatus(sectionId, lectureId, vodLessonId);
-    } catch (err) {
-      patchLecture({
-        videoStatus: "FAILED",
-        vodError:
-          err instanceof Error
-            ? err.message
-            : "Không thể upload video lên R2/HLS.",
-      });
-    }
+          : s,
+      ),
+    );
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaveError("");
+    setSaveStatusText("");
+    setSaveUploadPercent(null);
+
     if (!auth.user || auth.user.role !== "GiangVien") {
       setSaveError("Vui lòng đăng nhập bằng tài khoản giảng viên để tạo khóa học.");
       return;
     }
-    setIsSaving(true);
 
-    try {
-      const courseId = String(Date.now());
-      let thumbnailUrl = "";
-      if (thumbnailFile) {
-        thumbnailUrl = `media:thumbnail:${courseId}`;
-        await saveMedia(thumbnailUrl, thumbnailFile);
-      }
-
-      const savedSections = await Promise.all(
-        sections.map(async (section) => ({
-          ...section,
-          lectures: await Promise.all(
-            section.lectures.map(async (lecture) => {
-              let videoUrl = lecture.videoUrl;
-              let videoStatus = lecture.videoStatus;
-              const trimmedVodId = lecture.vodLessonId?.trim();
-
-              if (lecture.videoFile && trimmedVodId) {
-                if (videoStatus !== "READY" && videoStatus !== "PROCESSING") {
-                  await uploadAndProcessLessonVideo({
-                    lessonId: trimmedVodId,
-                    file: lecture.videoFile,
-                    durationSeconds: parseDurationToSeconds(lecture.duration),
-                  });
-                  videoStatus = "PROCESSING";
-                }
-                videoUrl =
-                  videoUrl && !videoUrl.startsWith("media:")
-                    ? videoUrl
-                    : `/vod/lessons/${encodeURIComponent(trimmedVodId)}/hls/master.m3u8`;
-              } else if (lecture.videoFile) {
-                videoUrl = `media:lecture:${courseId}:${lecture.id}`;
-                await saveMedia(videoUrl, lecture.videoFile);
-              }
-              return {
-                ...lecture,
-                vodLessonId: trimmedVodId || undefined,
-                videoStatus,
-                uploadProgress: undefined,
-                vodError: undefined,
-                videoUrl,
-                videoPreviewUrl: lecture.videoFile
-                  ? undefined
-                  : lecture.videoPreviewUrl,
-                videoFile: undefined,
-              };
-            })
-          ),
-        }))
-      );
-
-      const newCourse = {
-        id: courseId,
-        ownerId: auth.user.id,
-        ownerEmail: auth.user.email,
-        instructor: auth.user.name,
-        thumbnailUrl,
-        title: formData.title.trim(),
-        category: formData.category,
-        language: formData.language,
-        level: formData.level,
-        price: Number(formData.price) || 0,
-        originalPrice:
-          Number(formData.originalPrice) || Number(formData.price) || 0,
-        description: formData.description,
-        learningOutcomes: learningOutcomes.filter((item) => item.trim() !== ""),
-        requirements: requirements.filter((item) => item.trim() !== ""),
-        targetAudiences: targetAudiences.filter((item) => item.trim() !== ""),
-        sections: savedSections,
-        status: "published",
-        studentsCount: 0,
-      };
-
-      const raw = localStorage.getItem("instructor_created_courses");
-      const existing = raw ? JSON.parse(raw) : [];
-      const updatedList = Array.isArray(existing)
-        ? [newCourse, ...existing]
-        : [newCourse];
-      localStorage.setItem(
-        "instructor_created_courses",
-        JSON.stringify(updatedList)
-      );
-      window.dispatchEvent(new Event(INSTRUCTOR_COURSES_EVENT));
-    } catch (err) {
-      console.error("Không lưu được khóa học vào localStorage:", err);
-      setSaveError(
-        err instanceof Error
-          ? err.message
-          : "Không thể lưu khóa học. Vui lòng thử lại."
-      );
-      setIsSaving(false);
+    const title = formData.title.trim();
+    if (!title || title.length > 255) {
+      setSaveError("Tiêu đề khóa học không được rỗng và tối đa 255 ký tự.");
       return;
     }
 
-    setIsSaving(false);
-    router.push("/instructor/courses");
+    const baseSlug =
+      formData.slug.trim() || slugifyVietnamese(title) || `khoa-hoc-${Date.now()}`;
+    const salePrice = Number(formData.price) || 0;
+    const origPrice = Number(formData.originalPrice) || salePrice;
+
+    setIsSaving(true);
+
+    try {
+      // Bước 1: Tạo khóa học để lấy courseId
+      setSaveStatusText("Đang tạo thông tin khóa học...");
+      const createdCourse = await createCourseApi({
+        tenKhoaHoc: title,
+        maDanhMuc: formData.maDanhMuc,
+        duongDan: `${baseSlug}-${Date.now().toString().slice(-4)}`,
+        moTaNgan: formData.description.trim().slice(0, 200) || title,
+        moTaChiTiet: formData.description.trim() || title,
+        anhBia: formData.coverImageUrl.trim() || undefined,
+        giaGoc: origPrice,
+        giaKhuyenMai: salePrice,
+        trinhDo: formData.level,
+      });
+      const courseId = createdCourse.maKhoaHoc;
+
+      let globalLessonOrder = 0;
+
+      // Bước 2: Lặp qua từng chương, tạo section để lấy sectionId
+      for (let secIndex = 0; secIndex < sections.length; secIndex++) {
+        const sec = sections[secIndex];
+        const secTitle = sec.title.trim() || `Chương ${secIndex + 1}`;
+        setSaveStatusText(
+          `Đang tạo chương ${secIndex + 1}/${sections.length}: ${secTitle}...`,
+        );
+
+        const createdSec = await createCourseSection(courseId, {
+          tenChuong: secTitle,
+          thuTu: secIndex + 1,
+        });
+        const sectionId = createdSec.maChuongHoc;
+
+        // Bước 3: Lặp qua từng bài học thuộc chương đó để lấy lessonId
+        for (let lecIndex = 0; lecIndex < sec.lectures.length; lecIndex++) {
+          const lec = sec.lectures[lecIndex];
+          globalLessonOrder += 1;
+          const lecNumber = globalLessonOrder;
+          const lecTitle = lec.title.trim() || `Bài giảng ${lecIndex + 1}`;
+          const durationSec = parseDurationToSeconds(lec.duration) ?? 0;
+
+          setSaveStatusText(`Đang tạo bài ${lecNumber}: ${lecTitle}...`);
+
+          const createdLesson = await createSectionLesson(sectionId, {
+            tenBaiHoc: lecTitle,
+            loaiBaiHoc: lec.type === "article" ? "VanBan" : "Video",
+            thuTu: lecIndex + 1,
+            thoiLuongGiay: durationSec,
+            duongDanNoiDung:
+              lec.videoUrl && !lec.videoUrl.startsWith("media:")
+                ? lec.videoUrl
+                : undefined,
+            noiDungVanBan: lec.type === "article" ? lecTitle : undefined,
+            laBaiHocXemThu: Boolean(lec.isPreview),
+            batBuocHoanThanh: true,
+          });
+          const lessonId = createdLesson.maBaiHoc;
+
+          // Bước 4: Nếu bài học có file video đã chọn, upload R2 và kích hoạt process HLS bằng lessonId
+          if (lec.type === "video" && lec.videoFile) {
+            patchLectureState(sec.id, lec.id, {
+              vodError: "",
+              uploadProgress: 0,
+              videoStatus: "UPLOADING",
+            });
+            setSaveUploadPercent(0);
+            setSaveStatusText(
+              `Đang tải lên video bài ${lecNumber} (${lecTitle})...`,
+            );
+
+            try {
+              await uploadAndProcessLessonVideo({
+                lessonId,
+                file: lec.videoFile,
+                durationSeconds: durationSec || undefined,
+                onStatusChange: (status) => {
+                  patchLectureState(sec.id, lec.id, { videoStatus: status });
+                  if (status === "PROCESSING") {
+                    setSaveUploadPercent(100);
+                    setSaveStatusText(
+                      `Đang kích hoạt xử lý HLS cho video bài ${lecNumber} (${lecTitle})...`,
+                    );
+                  }
+                },
+                onProgress: (percent) => {
+                  patchLectureState(sec.id, lec.id, { uploadProgress: percent });
+                  setSaveUploadPercent(percent);
+                  setSaveStatusText(
+                    `Đang tải lên video bài ${lecNumber} (${lecTitle}) - ${percent}%...`,
+                  );
+                },
+              });
+              patchLectureState(sec.id, lec.id, {
+                videoStatus: "PROCESSING",
+                uploadProgress: 100,
+                videoUrl: `/vod/lessons/${lessonId}/hls/master.m3u8`,
+              });
+            } catch (uploadErr) {
+              patchLectureState(sec.id, lec.id, {
+                videoStatus: "FAILED",
+                vodError: getFriendlyApiErrorMessage(
+                  uploadErr,
+                  `Upload video bài ${lecNumber} thất bại.`,
+                ),
+              });
+              throw uploadErr;
+            } finally {
+              setSaveUploadPercent(null);
+            }
+          }
+        }
+      }
+
+      if (thumbnailFile) {
+        await saveMedia(
+          `media:thumbnail:${courseId}`,
+          thumbnailFile,
+        ).catch(() => {});
+      }
+
+      setSaveStatusText("Hoàn tất tạo khóa học! Đang chuyển trang...");
+      window.dispatchEvent(new Event(INSTRUCTOR_COURSES_EVENT));
+      setIsSaving(false);
+      router.push(`/instructor/courses/${courseId}/edit`);
+      return;
+    } catch (err) {
+      setSaveError(
+        getFriendlyApiErrorMessage(
+          err,
+          "Không thể tạo khóa học trên máy chủ. Vui lòng kiểm tra lại dữ liệu.",
+        ),
+      );
+      setSaveStatusText("");
+      setSaveUploadPercent(null);
+      setIsSaving(false);
+      return;
+    }
   };
 
   return (
@@ -649,32 +663,45 @@ export default function CreateCoursePage() {
                   <InputLabel>Danh mục *</InputLabel>
                   <Select
                     label="Danh mục *"
-                    value={formData.category}
-                    onChange={(e) =>
-                      setFormData({ ...formData, category: e.target.value })
-                    }
+                    value={formData.maDanhMuc}
+                    onChange={(e) => {
+                      const nextId = Number(e.target.value);
+                      const matched = backendCategories.find(
+                        (cat) => cat.maDanhMuc === nextId,
+                      );
+                      setFormData({
+                        ...formData,
+                        maDanhMuc: nextId,
+                        category: matched?.tenDanhMuc ?? formData.category,
+                      });
+                    }}
                   >
-                    {categories.map((cat) => (
-                      <MenuItem key={cat} value={cat}>
-                        {cat}
+                    {(backendCategories.length > 0
+                      ? backendCategories.map((cat) => ({
+                          id: cat.maDanhMuc,
+                          name: cat.tenDanhMuc,
+                        }))
+                      : categories.map((cat, idx) => ({
+                          id: idx + 1,
+                          name: cat,
+                        }))
+                    ).map((cat) => (
+                      <MenuItem key={cat.id} value={cat.id}>
+                        {cat.name}
                       </MenuItem>
                     ))}
                   </Select>
                 </FormControl>
 
-                <FormControl fullWidth>
-                  <InputLabel>Ngôn ngữ</InputLabel>
-                  <Select
-                    label="Ngôn ngữ"
-                    value={formData.language}
-                    onChange={(e) =>
-                      setFormData({ ...formData, language: e.target.value })
-                    }
-                  >
-                    <MenuItem value="Tiếng Việt">Tiếng Việt</MenuItem>
-                    <MenuItem value="Tiếng Anh">Tiếng Anh</MenuItem>
-                  </Select>
-                </FormControl>
+                <TextField
+                  label="Đường dẫn (Slug)"
+                  fullWidth
+                  placeholder="vi-du-lap-trinh-nestjs"
+                  value={formData.slug}
+                  onChange={(e) =>
+                    setFormData({ ...formData, slug: e.target.value })
+                  }
+                />
 
                 <FormControl fullWidth>
                   <InputLabel>Trình độ</InputLabel>
@@ -685,15 +712,23 @@ export default function CreateCoursePage() {
                       setFormData({ ...formData, level: e.target.value })
                     }
                   >
+                    <MenuItem value="Co ban">Cơ bản</MenuItem>
+                    <MenuItem value="Trung cap">Trung cấp</MenuItem>
+                    <MenuItem value="Nang cao">Nâng cao</MenuItem>
                     <MenuItem value="Mọi trình độ">Mọi trình độ</MenuItem>
-                    <MenuItem value="Người mới bắt đầu">
-                      Người mới bắt đầu
-                    </MenuItem>
-                    <MenuItem value="Trung cấp">Trung cấp</MenuItem>
-                    <MenuItem value="Nâng cao">Nâng cao</MenuItem>
                   </Select>
                 </FormControl>
               </Stack>
+
+              <TextField
+                label="URL ảnh bìa (tùy chọn)"
+                fullWidth
+                placeholder="https://example.com/course.jpg"
+                value={formData.coverImageUrl}
+                onChange={(e) =>
+                  setFormData({ ...formData, coverImageUrl: e.target.value })
+                }
+              />
 
               <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
                 <TextField
@@ -1100,27 +1135,13 @@ export default function CreateCoursePage() {
                           />
 
                           {lecture.type === "video" && (
-                            <Stack spacing={1} sx={{ minWidth: { md: 250 } }}>
-                              <Stack direction="row" spacing={1}>
-                                <TextField
-                                  size="small"
-                                  label="Lesson ID (VOD)"
-                                  placeholder="vd: 1"
-                                  value={lecture.vodLessonId ?? ""}
-                                  onChange={(e) =>
-                                    handleLectureChange(
-                                      section.id,
-                                      lecture.id,
-                                      "vodLessonId",
-                                      e.target.value
-                                    )
-                                  }
-                                  sx={{ width: 120 }}
-                                />
+                            <Stack spacing={0.75} sx={{ minWidth: { md: 220 } }}>
+                              <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>
                                 <Button
                                   component="label"
                                   variant="outlined"
                                   size="small"
+                                  disabled={isSaving}
                                   startIcon={<VideoIcon />}
                                   sx={{ whiteSpace: "nowrap" }}
                                 >
@@ -1129,61 +1150,30 @@ export default function CreateCoursePage() {
                                     : "Chọn video"}
                                   <input
                                     type="file"
-                                    accept="video/*"
+                                    accept="video/mp4,video/*"
                                     hidden
-                                    onChange={(e) =>
+                                    onChange={(e) => {
                                       handleVideoFileChange(
                                         section.id,
                                         lecture.id,
                                         e.target.files?.[0]
-                                      )
-                                    }
+                                      );
+                                      e.target.value = "";
+                                    }}
                                   />
                                 </Button>
                               </Stack>
 
                               {lecture.videoFileName && (
-                                <Typography variant="caption" noWrap>
-                                  {lecture.videoFileName}
-                                </Typography>
-                              )}
-
-                              {lecture.videoPreviewUrl && !lecture.vodError && (
-                                <Box
-                                  component="video"
-                                  src={lecture.videoPreviewUrl}
-                                  controls
-                                  preload="metadata"
-                                  sx={{
-                                    width: "100%",
-                                    maxWidth: 260,
-                                    maxHeight: 146,
-                                    borderRadius: 1,
-                                    bgcolor: "#000",
-                                  }}
-                                />
-                              )}
-
-                              {lecture.videoFile && lecture.vodLessonId?.trim() && (
-                                <Button
-                                  variant="contained"
-                                  size="small"
-                                  startIcon={<CloudUploadIcon />}
-                                  disabled={
-                                    lecture.videoStatus === "UPLOADING" ||
-                                    lecture.videoStatus === "PROCESSING"
-                                  }
-                                  onClick={() =>
-                                    void handleVodUpload(section.id, lecture.id)
-                                  }
-                                  sx={{ textTransform: "none" }}
+                                <Typography
+                                  variant="caption"
+                                  color="text.secondary"
+                                  noWrap
+                                  title={lecture.videoFileName}
+                                  sx={{ maxWidth: 220 }}
                                 >
-                                  {lecture.videoStatus === "UPLOADING"
-                                    ? `Đang tải R2 (${lecture.uploadProgress ?? 0}%)`
-                                    : lecture.videoStatus === "PROCESSING"
-                                      ? "Đang nén HLS..."
-                                      : "Upload R2 & Nén HLS"}
-                                </Button>
+                                  Đã chọn: {lecture.videoFileName}
+                                </Typography>
                               )}
 
                               {lecture.videoStatus === "UPLOADING" && (
@@ -1241,6 +1231,30 @@ export default function CreateCoursePage() {
             </Stack>
           </Paper>
 
+          {isSaving && saveStatusText && (
+            <Paper
+              variant="outlined"
+              sx={{ p: 2, borderColor: "#5624d0", bgcolor: "#f7f5ff" }}
+            >
+              <Stack spacing={1}>
+                <Typography
+                  variant="body2"
+                  sx={{ fontWeight: 700, color: "#401b9c" }}
+                >
+                  {saveStatusText}
+                </Typography>
+                {saveUploadPercent !== null ? (
+                  <LinearProgress
+                    variant="determinate"
+                    value={saveUploadPercent}
+                  />
+                ) : (
+                  <LinearProgress />
+                )}
+              </Stack>
+            </Paper>
+          )}
+
           <Box
             sx={{
               display: "flex",
@@ -1263,7 +1277,7 @@ export default function CreateCoursePage() {
               startIcon={<SaveIcon />}
               disabled={isSaving}
             >
-              {isSaving ? "Đang lưu..." : "Lưu & Xuất bản khóa học"}
+              {isSaving ? saveStatusText || "Đang lưu..." : "Lưu & Tạo khóa học"}
             </Button>
           </Box>
 

@@ -1,12 +1,32 @@
 export const API_URL = (
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001"
 ).replace(/\/+$/, "");
+export const VOD_API_URL = (
+  process.env.NEXT_PUBLIC_VOD_API_URL || API_URL
+).replace(/\/+$/, "");
 const ACCESS_TOKEN_KEY = "access_token";
+const AUTH_USER_KEY = "auth_user";
+const AUTH_CHANGE_EVENT = "udemy-auth-change";
+const ACCOUNT_CHANGE_EVENT = "udemy-account-change";
 
 export function getAccessToken(): string | null {
   return typeof window !== "undefined"
     ? window.localStorage.getItem(ACCESS_TOKEN_KEY)
     : null;
+}
+
+export function clearStoredAuthSession(): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  const hadToken = window.localStorage.getItem(ACCESS_TOKEN_KEY) !== null;
+  const hadUser = window.localStorage.getItem(AUTH_USER_KEY) !== null;
+  window.localStorage.removeItem(ACCESS_TOKEN_KEY);
+  window.localStorage.removeItem(AUTH_USER_KEY);
+  if (hadToken || hadUser) {
+    window.dispatchEvent(new Event(ACCOUNT_CHANGE_EVENT));
+    window.dispatchEvent(new Event(AUTH_CHANGE_EVENT));
+  }
 }
 
 export class ApiRequestError extends Error {
@@ -27,7 +47,7 @@ function getErrorMessage(data: unknown): string {
 
   const message = data.message;
   if (Array.isArray(message) && typeof message[0] === "string") {
-    return message[0];
+    return message.filter((item): item is string => typeof item === "string").join("; ");
   }
   if (typeof message === "string" && message) {
     return message;
@@ -36,9 +56,43 @@ function getErrorMessage(data: unknown): string {
   return "Lỗi kết nối API";
 }
 
+export function getFriendlyApiErrorMessage(
+  error: unknown,
+  fallback = "Đã xảy ra lỗi khi kết nối máy chủ.",
+): string {
+  if (error instanceof ApiRequestError) {
+    const serverMsg =
+      error.message && error.message !== "Lỗi kết nối API" ? error.message : "";
+    switch (error.status) {
+      case 400:
+        return serverMsg
+          ? `Dữ liệu không hợp lệ: ${serverMsg}`
+          : "Dữ liệu gửi lên không hợp lệ. Vui lòng kiểm tra lại.";
+      case 401:
+        return "Phiên đăng nhập đã hết hạn hoặc không hợp lệ. Vui lòng đăng nhập lại.";
+      case 403:
+        return serverMsg || "Bạn không có quyền thực hiện thao tác này.";
+      case 404:
+        return serverMsg || "Không tìm thấy dữ liệu yêu cầu trên máy chủ.";
+      case 409:
+        return serverMsg || "Dữ liệu đã tồn tại hoặc bị xung đột.";
+      default:
+        if (error.status >= 500) {
+          return serverMsg || "Máy chủ đang gặp sự cố. Vui lòng thử lại sau.";
+        }
+        return serverMsg || fallback;
+    }
+  }
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+  return fallback;
+}
+
 export async function apiRequest<T>(
   endpoint: string,
   options: RequestInit = {},
+  baseUrl: string = API_URL,
 ): Promise<T> {
   const token = getAccessToken();
   const headers = new Headers(options.headers);
@@ -53,8 +107,8 @@ export async function apiRequest<T>(
   }
 
   const path = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
-  const response = await fetch(`${API_URL}${path}`, {
-    ...options,
+  const response = await fetch(`${baseUrl}${path}`, {
+      ...options,
     headers,
   });
 
@@ -69,6 +123,11 @@ export async function apiRequest<T>(
   }
 
   if (!response.ok) {
+    const isAuthEntryEndpoint =
+      path.startsWith("/auth/login") || path.startsWith("/auth/register");
+    if (response.status === 401 && token && !isAuthEntryEndpoint) {
+      clearStoredAuthSession();
+    }
     throw new ApiRequestError(
       getErrorMessage(data),
       response.status,

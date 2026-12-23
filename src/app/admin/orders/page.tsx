@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Alert,
   Box,
   Button,
   Chip,
+  CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
@@ -30,6 +31,7 @@ import {
   Cancel as CancelIcon,
   CheckCircle as ApproveIcon,
   Download as DownloadIcon,
+  Refresh as RefreshIcon,
   Search as SearchIcon,
   Visibility as ViewIcon,
 } from "@mui/icons-material";
@@ -50,10 +52,90 @@ import {
 } from "../../../lib/admin-store";
 import { useAdminStore } from "../../../lib/use-admin-store";
 import { useStudentStore } from "../../../lib/use-student-store";
+import { getFriendlyApiErrorMessage } from "../../../services/api";
+import {
+  getAdminOrdersApi,
+  type BackendOrder,
+} from "../../../services/payments-api";
+
+function mapBackendOrderStatus(status: string): AdminOrderStatus {
+  switch (status) {
+    case "DaThanhToan":
+      return "DaThanhToan";
+    case "DaHuy":
+      return "DaHuy";
+    case "DaHoanTien":
+    case "HoanTien":
+      return "DaHoanTien";
+    case "HoanTienMotPhan":
+      return "HoanTienMotPhan";
+    case "ChoThanhToan":
+    default:
+      return "ChoThanhToan";
+  }
+}
+
+function mapBackendGateway(gateway?: string): AdminPaymentGateway {
+  switch ((gateway || "").toUpperCase()) {
+    case "MOMO":
+      return "MOMO";
+    case "ZALOPAY":
+      return "ZALOPAY";
+    case "BANK":
+      return "BANK";
+    case "STRIPE":
+      return "STRIPE";
+    case "VNPAY":
+    default:
+      return "VNPAY";
+  }
+}
+
+function mapBackendOrderToAdminRecord(order: BackendOrder): AdminOrderRecord {
+  const latestPayment = order.thanhToan?.[0];
+  return {
+    id: `be-${order.maDonHang}`,
+    maDonHangCode: order.maDonHangCode,
+    tenKhachHang: order.nguoiDung?.hoTen || `Học viên #${order.maNguoiDung ?? ""}`,
+    emailKhachHang: order.nguoiDung?.email || "—",
+    congThanhToan: mapBackendGateway(latestPayment?.congThanhToan),
+    maGiaoDich:
+      latestPayment?.maGiaoDich ||
+      latestPayment?.maThamChieuNhaCungCap ||
+      order.maDonHangCode,
+    maGiamGia: order.maGiamGia ? `MÃ #${order.maGiamGia}` : null,
+    tongTienGoc: Number(order.tongTienGoc) || 0,
+    soTienGiam: Number(order.soTienGiam) || 0,
+    tongThanhToan: Number(order.tongThanhToan) || 0,
+    trangThai: mapBackendOrderStatus(order.trangThai),
+    ngayTao:
+      latestPayment?.ngayThanhToan ||
+      order.ngayTao ||
+      new Date().toISOString(),
+    chiTiet: (order.chiTietDonHang ?? []).map((item) => {
+      const giaGoc = Number(item.giaGoc) || 0;
+      const soTienGiam = Number(item.soTienGiam) || 0;
+      const thanhTien = Number(item.thanhTien ?? giaGoc - soTienGiam) || 0;
+      return {
+        courseId: item.maKhoaHoc,
+        tenKhoaHoc:
+          item.tenKhoaHocTaiThoiDiemMua || `Khóa học #${item.maKhoaHoc}`,
+        giangVien: `Giảng viên #${item.maGiangVien ?? ""}`,
+        giaGoc,
+        soTienGiam,
+        thanhTien,
+      };
+    }),
+  };
+}
 
 export default function AdminOrdersPage() {
   const { store, error } = useAdminStore();
   const { store: studentStore } = useStudentStore();
+
+  const [backendOrders, setBackendOrders] = useState<AdminOrderRecord[]>([]);
+  const [isLoadingBackend, setIsLoadingBackend] = useState(true);
+  const [backendError, setBackendError] = useState("");
 
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState<AdminOrderStatus | "ALL">(
@@ -65,10 +147,44 @@ export default function AdminOrdersPage() {
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
+  const loadBackendOrders = useCallback(async () => {
+    setIsLoadingBackend(true);
+    setBackendError("");
+    try {
+      const res = await getAdminOrdersApi(1, 50);
+      setBackendOrders((res.items ?? []).map(mapBackendOrderToAdminRecord));
+    } catch (err) {
+      setBackendError(
+        getFriendlyApiErrorMessage(
+          err,
+          "Không thể tải danh sách đơn hàng từ máy chủ.",
+        ),
+      );
+    } finally {
+      setIsLoadingBackend(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadBackendOrders();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [loadBackendOrders]);
+
   const allOrders = useMemo(() => {
-    if (!store) return [];
-    return mergeOrdersWithStudentStore(store.orders, studentStore);
-  }, [store, studentStore]);
+    const localMerged = store
+      ? mergeOrdersWithStudentStore(store.orders, studentStore)
+      : [];
+    if (backendOrders.length === 0) {
+      return localMerged;
+    }
+    const backendCodes = new Set(backendOrders.map((o) => o.maDonHangCode));
+    const remainingLocal = localMerged.filter(
+      (o) => !backendCodes.has(o.maDonHangCode),
+    );
+    return [...backendOrders, ...remainingLocal];
+  }, [backendOrders, store, studentStore]);
 
   const selectedOrder = useMemo(
     () =>
@@ -156,6 +272,16 @@ export default function AdminOrdersPage() {
         subtitle="Theo dõi đơn hàng học viên, xác nhận thanh toán để mở khóa học hoặc hủy đơn không hợp lệ."
         action={
           <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
+            {isLoadingBackend && <CircularProgress size={18} />}
+            <Button
+              variant="outlined"
+              startIcon={<RefreshIcon />}
+              disabled={isLoadingBackend}
+              onClick={() => void loadBackendOrders()}
+              sx={{ textTransform: "none", fontWeight: 600 }}
+            >
+              Làm mới
+            </Button>
             {pendingCount > 0 && (
               <Chip
                 label={`${pendingCount} đơn chờ duyệt`}
@@ -178,6 +304,12 @@ export default function AdminOrdersPage() {
           </Stack>
         }
       />
+
+      {backendError && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          {backendError}
+        </Alert>
+      )}
 
       <Paper
         elevation={0}

@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Alert,
   Box,
   Button,
   Chip,
+  CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
@@ -28,6 +29,7 @@ import {
   Add as AddIcon,
   Delete as DeleteIcon,
   Edit as EditIcon,
+  Refresh as RefreshIcon,
   Search as SearchIcon,
 } from "@mui/icons-material";
 import { AdminPageHeader } from "../../../components/admin-page-header";
@@ -39,6 +41,14 @@ import {
   type AdminCategoryRecord,
 } from "../../../lib/admin-store";
 import { useAdminStore } from "../../../lib/use-admin-store";
+import { getFriendlyApiErrorMessage } from "../../../services/api";
+import {
+  createCategoryApi,
+  deleteCategoryApi,
+  getCategories,
+  updateCategoryApi,
+  type BackendCategory,
+} from "../../../services/categories-api";
 
 type CategoryFormState = {
   id?: number;
@@ -55,16 +65,60 @@ const EMPTY_FORM: CategoryFormState = {
   slugManuallyEdited: false,
 };
 
+function mapBackendCategory(item: BackendCategory): AdminCategoryRecord {
+  return {
+    id: item.maDanhMuc,
+    tenDanhMuc: item.tenDanhMuc,
+    duongDan: item.duongDan,
+    moTa: item.moTa ?? "",
+    ngayTao: item.ngayTao ?? item.createdAt ?? new Date().toISOString(),
+  };
+}
+
 export default function AdminCategoriesPage() {
   const { store, error } = useAdminStore();
+  const [backendCategories, setBackendCategories] = useState<
+    AdminCategoryRecord[] | null
+  >(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [apiError, setApiError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [formOpen, setFormOpen] = useState(false);
   const [formState, setFormState] = useState<CategoryFormState>(EMPTY_FORM);
   const [formError, setFormError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<AdminCategoryRecord | null>(
     null,
   );
+  const [isDeleting, setIsDeleting] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+
+  const loadCategories = useCallback(async () => {
+    setIsLoading(true);
+    setApiError(null);
+    try {
+      const items = await getCategories();
+      setBackendCategories(items.map(mapBackendCategory));
+    } catch (err) {
+      setApiError(
+        getFriendlyApiErrorMessage(err, "Không thể tải danh mục từ máy chủ."),
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadCategories();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [loadCategories]);
+
+  const categoriesSource = useMemo(
+    () => backendCategories ?? store?.categories ?? [],
+    [backendCategories, store?.categories],
+  );
 
   const courseCounts = useMemo(() => {
     const counts = new Map<string, number>();
@@ -76,16 +130,15 @@ export default function AdminCategoriesPage() {
   }, [store]);
 
   const filteredCategories = useMemo(() => {
-    if (!store) return [];
     const normalized = searchTerm.trim().toLowerCase();
-    return store.categories.filter(
+    return categoriesSource.filter(
       (cat) =>
         !normalized ||
         cat.tenDanhMuc.toLowerCase().includes(normalized) ||
         cat.duongDan.toLowerCase().includes(normalized) ||
         cat.moTa.toLowerCase().includes(normalized),
     );
-  }, [store, searchTerm]);
+  }, [categoriesSource, searchTerm]);
 
   const openCreateDialog = () => {
     setFormState(EMPTY_FORM);
@@ -105,60 +158,145 @@ export default function AdminCategoriesPage() {
     setFormOpen(true);
   };
 
-  const handleSubmit = (event: React.FormEvent) => {
+  const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     setFormError(null);
-    try {
-      upsertCategory({
-        id: formState.id,
-        tenDanhMuc: formState.tenDanhMuc,
-        duongDan: formState.duongDan,
-        moTa: formState.moTa,
-      });
-      setToast(
-        formState.id
-          ? `Đã cập nhật danh mục "${formState.tenDanhMuc.trim()}".`
-          : `Đã thêm danh mục "${formState.tenDanhMuc.trim()}".`,
+
+    const tenDanhMuc = formState.tenDanhMuc.trim();
+    const duongDan = formState.duongDan.trim().toLowerCase();
+    const moTa = formState.moTa.trim();
+
+    if (!tenDanhMuc || tenDanhMuc.length > 100) {
+      setFormError("Tên danh mục không được để trống và tối đa 100 ký tự.");
+      return;
+    }
+    if (!/^[a-z0-9-]+$/.test(duongDan) || duongDan.length > 150) {
+      setFormError(
+        "Đường dẫn (slug) chỉ gồm chữ thường, số và dấu gạch ngang (tối đa 150 ký tự).",
       );
+      return;
+    }
+    if (moTa.length > 500) {
+      setFormError("Mô tả tối đa 500 ký tự.");
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      if (formState.id) {
+        const updated = await updateCategoryApi(formState.id, {
+          tenDanhMuc,
+          duongDan,
+          moTa,
+        });
+        const mapped = mapBackendCategory(updated);
+        setBackendCategories((prev) =>
+          prev
+            ? prev.map((item) => (item.id === mapped.id ? mapped : item))
+            : [mapped],
+        );
+        upsertCategory({
+          id: mapped.id,
+          tenDanhMuc: mapped.tenDanhMuc,
+          duongDan: mapped.duongDan,
+          moTa: mapped.moTa,
+        });
+        setToast(`Đã cập nhật danh mục "${mapped.tenDanhMuc}".`);
+      } else {
+        const created = await createCategoryApi({
+          tenDanhMuc,
+          duongDan,
+          moTa: moTa || undefined,
+        });
+        const mapped = mapBackendCategory(created);
+        setBackendCategories((prev) => (prev ? [mapped, ...prev] : [mapped]));
+        upsertCategory({
+          tenDanhMuc: mapped.tenDanhMuc,
+          duongDan: mapped.duongDan,
+          moTa: mapped.moTa,
+        });
+        setToast(`Đã thêm danh mục "${mapped.tenDanhMuc}".`);
+      }
       setFormOpen(false);
     } catch (err) {
       setFormError(
-        err instanceof Error ? err.message : "Không thể lưu danh mục.",
+        getFriendlyApiErrorMessage(err, "Không thể lưu danh mục lên máy chủ."),
       );
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
-  const handleDeleteConfirm = () => {
+  const handleDeleteConfirm = async () => {
     if (!deleteTarget) return;
-    deleteCategory(deleteTarget.id);
-    setToast(`Đã xóa danh mục "${deleteTarget.tenDanhMuc}".`);
-    setDeleteTarget(null);
+    setIsDeleting(true);
+    setApiError(null);
+    try {
+      await deleteCategoryApi(deleteTarget.id);
+      setBackendCategories((prev) =>
+        prev ? prev.filter((item) => item.id !== deleteTarget.id) : prev,
+      );
+      deleteCategory(deleteTarget.id);
+      setToast(`Đã xóa danh mục "${deleteTarget.tenDanhMuc}".`);
+      setDeleteTarget(null);
+    } catch (err) {
+      setApiError(
+        getFriendlyApiErrorMessage(err, "Không thể xóa danh mục trên máy chủ."),
+      );
+      setDeleteTarget(null);
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   if (error) return <Alert severity="error">{error}</Alert>;
-  if (!store) return null;
+  if (!store && !backendCategories && isLoading) {
+    return (
+      <Stack direction="row" spacing={1.5} sx={{ alignItems: "center", py: 4 }}>
+        <CircularProgress size={22} />
+        <Typography variant="body2">Đang tải danh mục từ máy chủ...</Typography>
+      </Stack>
+    );
+  }
 
   return (
     <Box>
       <AdminPageHeader
         title="Quản lý danh mục"
-        subtitle="Thêm mới, cập nhật đường dẫn hoặc xóa các danh mục khóa học trên toàn hệ thống."
+        subtitle="Đồng bộ trực tiếp với API /categories: thêm mới, cập nhật đường dẫn hoặc xóa các danh mục khóa học."
         action={
-          <Button
-            variant="contained"
-            startIcon={<AddIcon />}
-            onClick={openCreateDialog}
-            sx={{
-              textTransform: "none",
-              fontWeight: 700,
-              bgcolor: "#5624d0",
-              "&:hover": { bgcolor: "#401b9c" },
-            }}
-          >
-            Thêm danh mục
-          </Button>
+          <Stack direction="row" spacing={1}>
+            <Button
+              variant="outlined"
+              startIcon={<RefreshIcon />}
+              disabled={isLoading}
+              onClick={() => void loadCategories()}
+              sx={{ textTransform: "none", fontWeight: 600 }}
+            >
+              Làm mới
+            </Button>
+            <Button
+              variant="contained"
+              startIcon={<AddIcon />}
+              onClick={openCreateDialog}
+              sx={{
+                textTransform: "none",
+                fontWeight: 700,
+                bgcolor: "#5624d0",
+                "&:hover": { bgcolor: "#401b9c" },
+              }}
+            >
+              Thêm danh mục
+            </Button>
+          </Stack>
         }
       />
+
+      {apiError && (
+        <Alert severity="error" sx={{ mb: 2 }}>
+          {apiError}
+        </Alert>
+      )}
 
       <Paper
         elevation={0}
@@ -338,16 +476,23 @@ export default function AdminCategoriesPage() {
             </Stack>
           </DialogContent>
           <DialogActions sx={{ px: 3, py: 2 }}>
-            <Button onClick={() => setFormOpen(false)}>Hủy</Button>
+            <Button onClick={() => setFormOpen(false)} disabled={isSubmitting}>
+              Hủy
+            </Button>
             <Button
               type="submit"
               variant="contained"
+              disabled={isSubmitting}
               sx={{
                 bgcolor: "#5624d0",
                 "&:hover": { bgcolor: "#401b9c" },
               }}
             >
-              {formState.id ? "Lưu thay đổi" : "Tạo danh mục"}
+              {isSubmitting
+                ? "Đang lưu..."
+                : formState.id
+                  ? "Lưu thay đổi"
+                  : "Tạo danh mục"}
             </Button>
           </DialogActions>
         </Box>
@@ -374,13 +519,16 @@ export default function AdminCategoriesPage() {
             )}
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2 }}>
-          <Button onClick={() => setDeleteTarget(null)}>Hủy</Button>
+          <Button onClick={() => setDeleteTarget(null)} disabled={isDeleting}>
+            Hủy
+          </Button>
           <Button
             variant="contained"
             color="error"
+            disabled={isDeleting}
             onClick={handleDeleteConfirm}
           >
-            Xóa danh mục
+            {isDeleting ? "Đang xóa..." : "Xóa danh mục"}
           </Button>
         </DialogActions>
       </Dialog>

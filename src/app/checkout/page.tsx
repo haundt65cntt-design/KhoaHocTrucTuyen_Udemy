@@ -6,8 +6,8 @@ import CheckoutContent from "./checkout-content";
 import styles from "./checkout.module.css";
 
 export const metadata: Metadata = {
-  title: "Thanh toán | Udemy",
-  description: "Thanh toán khóa học an toàn bằng thẻ qua cổng Stripe.",
+  title: "Thanh toán VNPay | Udemy",
+  description: "Thanh toán khóa học trực tuyến an toàn qua cổng thanh toán VNPay.",
 };
 
 export default function CheckoutPage() {

@@ -321,7 +321,7 @@ export function addCourseToCart(
   const store = readStudentStore();
   const status = getCoursePurchaseStatus(store, courseId);
 
-  if (status === "approved" || status === "pending") {
+  if (status === "approved") {
     return "already-owned";
   }
   if (store.cartCourseIds.includes(courseId)) {
@@ -370,7 +370,7 @@ export function placeDemoOrder(input: {
   const createdAt = new Date().toISOString();
   const purchasedCourseIds = selectedCourseIds.filter((courseId) => {
     const currentStatus = getCoursePurchaseStatus(store, courseId);
-    return currentStatus === "none" || currentStatus === "rejected";
+    return currentStatus !== "approved";
   });
   if (purchasedCourseIds.length === 0) {
     throw new Error("Các khóa học này đã được đặt hoặc đã sở hữu.");

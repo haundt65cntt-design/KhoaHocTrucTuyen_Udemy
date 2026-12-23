@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Alert,
   Box,
   Button,
   Chip,
+  CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
@@ -30,6 +31,7 @@ import {
   Add as AddIcon,
   Delete as DeleteIcon,
   Edit as EditIcon,
+  Refresh as RefreshIcon,
   Search as SearchIcon,
 } from "@mui/icons-material";
 import { AdminPageHeader } from "../../../components/admin-page-header";
@@ -42,6 +44,41 @@ import {
   type AdminCouponType,
 } from "../../../lib/admin-store";
 import { useAdminStore } from "../../../lib/use-admin-store";
+import { getFriendlyApiErrorMessage } from "../../../services/api";
+import {
+  createAdminCouponApi,
+  deleteAdminCouponApi,
+  getAdminCouponsApi,
+  updateAdminCouponApi,
+  type BackendAdminCoupon,
+} from "../../../services/payments-api";
+
+function toDateInputValue(raw: string | null | undefined, fallback: string) {
+  if (!raw) return fallback;
+  return raw.slice(0, 10);
+}
+
+function mapBackendCoupon(item: BackendAdminCoupon): AdminCouponRecord {
+  return {
+    id: item.maGiamGia,
+    maCode: item.maCode,
+    loaiGiamGia: item.loaiGiamGia === "TienMat" ? "TienMat" : "PhanTram",
+    giaTriGiam: Number(item.giaTriGiam) || 0,
+    giamToiDa:
+      item.giamToiDa !== null && item.giamToiDa !== undefined
+        ? Number(item.giamToiDa)
+        : null,
+    donHangToiThieu: Number(item.donHangToiThieu ?? 0) || 0,
+    soLuongSuDung:
+      item.soLuongSuDung !== null && item.soLuongSuDung !== undefined
+        ? Number(item.soLuongSuDung)
+        : null,
+    soLanDaSuDung: Number(item.soLanDaSuDung ?? 0) || 0,
+    ngayBatDau: toDateInputValue(item.ngayBatDau, "2026-12-01"),
+    ngayKetThuc: toDateInputValue(item.ngayKetThuc, "2026-12-31"),
+    dangHoatDong: Boolean(item.dangHoatDong),
+  };
+}
 
 type CouponFormState = {
   id?: number;
@@ -70,6 +107,11 @@ const EMPTY_COUPON_FORM: CouponFormState = {
 
 export default function AdminCouponsPage() {
   const { store, error } = useAdminStore();
+  const [backendCoupons, setBackendCoupons] = useState<AdminCouponRecord[]>([]);
+  const [hasLoadedBackend, setHasLoadedBackend] = useState(false);
+  const [isLoadingBackend, setIsLoadingBackend] = useState(true);
+  const [backendError, setBackendError] = useState("");
+
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState<"ALL" | "ACTIVE" | "PAUSED">(
     "ALL",
@@ -77,15 +119,49 @@ export default function AdminCouponsPage() {
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState<CouponFormState>(EMPTY_COUPON_FORM);
   const [formError, setFormError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<AdminCouponRecord | null>(
     null,
   );
+  const [isDeleting, setIsDeleting] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
+  const loadBackendCoupons = useCallback(async () => {
+    setIsLoadingBackend(true);
+    setBackendError("");
+    try {
+      const res = await getAdminCouponsApi(1, 50);
+      setBackendCoupons((res.items ?? []).map(mapBackendCoupon));
+      setHasLoadedBackend(true);
+    } catch (err) {
+      setBackendError(
+        getFriendlyApiErrorMessage(
+          err,
+          "Không thể tải danh sách mã giảm giá từ máy chủ.",
+        ),
+      );
+    } finally {
+      setIsLoadingBackend(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadBackendCoupons();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [loadBackendCoupons]);
+
+  const couponsSource = useMemo(() => {
+    if (hasLoadedBackend) {
+      return backendCoupons;
+    }
+    return store?.coupons ?? [];
+  }, [backendCoupons, hasLoadedBackend, store?.coupons]);
+
   const filteredCoupons = useMemo(() => {
-    if (!store) return [];
     const normalized = searchTerm.trim().toUpperCase();
-    return store.coupons.filter((coupon) => {
+    return couponsSource.filter((coupon) => {
       const matchesStatus =
         statusFilter === "ALL" ||
         (statusFilter === "ACTIVE" && coupon.dangHoatDong) ||
@@ -94,7 +170,7 @@ export default function AdminCouponsPage() {
         !normalized || coupon.maCode.toUpperCase().includes(normalized);
       return matchesStatus && matchesQuery;
     });
-  }, [store, searchTerm, statusFilter]);
+  }, [couponsSource, searchTerm, statusFilter]);
 
   const openCreate = () => {
     setForm(EMPTY_COUPON_FORM);
@@ -120,68 +196,158 @@ export default function AdminCouponsPage() {
     setFormOpen(true);
   };
 
-  const handleSubmit = (event: React.FormEvent) => {
+  const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     setFormError(null);
+
+    const maCode = form.maCode.trim().toUpperCase();
+    if (!maCode) {
+      setFormError("Vui lòng nhập mã code giảm giá.");
+      return;
+    }
+
+    const payload = {
+      maCode,
+      loaiGiamGia: form.loaiGiamGia,
+      giaTriGiam: Number(form.giaTriGiam) || 0,
+      giamToiDa: form.giamToiDa.trim() ? Number(form.giamToiDa) : null,
+      donHangToiThieu: Number(form.donHangToiThieu) || 0,
+      soLuongSuDung: form.soLuongSuDung.trim()
+        ? Number(form.soLuongSuDung)
+        : null,
+      ngayBatDau: form.ngayBatDau,
+      ngayKetThuc: form.ngayKetThuc,
+      dangHoatDong: form.dangHoatDong,
+    };
+
+    setIsSaving(true);
     try {
-      upsertCoupon({
-        id: form.id,
-        maCode: form.maCode,
-        loaiGiamGia: form.loaiGiamGia,
-        giaTriGiam: Number(form.giaTriGiam) || 0,
-        giamToiDa: form.giamToiDa.trim() ? Number(form.giamToiDa) : null,
-        donHangToiThieu: Number(form.donHangToiThieu) || 0,
-        soLuongSuDung: form.soLuongSuDung.trim()
-          ? Number(form.soLuongSuDung)
-          : null,
-        ngayBatDau: form.ngayBatDau,
-        ngayKetThuc: form.ngayKetThuc,
-        dangHoatDong: form.dangHoatDong,
-      });
-      setToast(
-        form.id
-          ? `Đã cập nhật mã ${form.maCode.toUpperCase()}.`
-          : `Đã tạo mã giảm giá ${form.maCode.toUpperCase()}.`,
-      );
+      if (form.id) {
+        const updated = await updateAdminCouponApi(form.id, payload);
+        const mapped = mapBackendCoupon(updated);
+        setBackendCoupons((prev) =>
+          prev.map((c) => (c.id === mapped.id ? mapped : c)),
+        );
+        try {
+          upsertCoupon({ ...payload, id: form.id });
+        } catch {
+          // Bỏ qua lỗi sync store cục bộ
+        }
+        setToast(`Đã cập nhật mã ${mapped.maCode}.`);
+      } else {
+        const created = await createAdminCouponApi(payload);
+        const mapped = mapBackendCoupon(created);
+        setBackendCoupons((prev) => [mapped, ...prev]);
+        setHasLoadedBackend(true);
+        try {
+          upsertCoupon(payload);
+        } catch {
+          // Bỏ qua lỗi sync store cục bộ
+        }
+        setToast(`Đã tạo mã giảm giá ${mapped.maCode}.`);
+      }
       setFormOpen(false);
     } catch (err) {
       setFormError(
-        err instanceof Error ? err.message : "Không thể lưu mã giảm giá.",
+        getFriendlyApiErrorMessage(err, "Không thể lưu mã giảm giá lên máy chủ."),
+      );
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleToggleStatus = async (coupon: AdminCouponRecord) => {
+    const nextStatus = !coupon.dangHoatDong;
+    try {
+      const updated = await updateAdminCouponApi(coupon.id, {
+        dangHoatDong: nextStatus,
+      });
+      const mapped = mapBackendCoupon(updated);
+      setBackendCoupons((prev) =>
+        prev.map((c) => (c.id === mapped.id ? mapped : c)),
+      );
+      toggleCouponStatus(coupon.id);
+      setToast(
+        nextStatus
+          ? `Đã kích hoạt mã ${coupon.maCode}.`
+          : `Đã tạm tắt mã ${coupon.maCode}.`,
+      );
+    } catch (err) {
+      setBackendError(
+        getFriendlyApiErrorMessage(
+          err,
+          `Không thể cập nhật trạng thái mã ${coupon.maCode}.`,
+        ),
       );
     }
   };
 
-  const handleDeleteConfirm = () => {
+  const handleDeleteConfirm = async () => {
     if (!deleteTarget) return;
-    deleteCoupon(deleteTarget.id);
-    setToast(`Đã xóa mã ${deleteTarget.maCode}.`);
-    setDeleteTarget(null);
+    setIsDeleting(true);
+    try {
+      await deleteAdminCouponApi(deleteTarget.id);
+      setBackendCoupons((prev) =>
+        prev.filter((c) => c.id !== deleteTarget.id),
+      );
+      deleteCoupon(deleteTarget.id);
+      setToast(`Đã xóa mã ${deleteTarget.maCode}.`);
+      setDeleteTarget(null);
+    } catch (err) {
+      setBackendError(
+        getFriendlyApiErrorMessage(
+          err,
+          `Không thể xóa mã ${deleteTarget.maCode}.`,
+        ),
+      );
+      setDeleteTarget(null);
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   if (error) return <Alert severity="error">{error}</Alert>;
-  if (!store) return null;
+  if (!store && isLoadingBackend) return null;
 
   return (
     <Box>
       <AdminPageHeader
         title="Quản lý mã giảm giá"
-        subtitle="Tạo mới, điều chỉnh hạn mức, bật tắt hiệu lực hoặc xóa mã khuyến mãi toàn hệ thống."
+        subtitle="Tạo mới, điều chỉnh hạn mức, bật tắt hiệu lực hoặc xóa mã khuyến mãi trực tiếp trên Backend."
         action={
-          <Button
-            variant="contained"
-            startIcon={<AddIcon />}
-            onClick={openCreate}
-            sx={{
-              textTransform: "none",
-              fontWeight: 700,
-              bgcolor: "#5624d0",
-              "&:hover": { bgcolor: "#401b9c" },
-            }}
-          >
-            Tạo mã giảm giá
-          </Button>
+          <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
+            {isLoadingBackend && <CircularProgress size={18} />}
+            <Button
+              variant="outlined"
+              startIcon={<RefreshIcon />}
+              disabled={isLoadingBackend}
+              onClick={() => void loadBackendCoupons()}
+              sx={{ textTransform: "none", fontWeight: 600 }}
+            >
+              Làm mới
+            </Button>
+            <Button
+              variant="contained"
+              startIcon={<AddIcon />}
+              onClick={openCreate}
+              sx={{
+                textTransform: "none",
+                fontWeight: 700,
+                bgcolor: "#5624d0",
+                "&:hover": { bgcolor: "#401b9c" },
+              }}
+            >
+              Tạo mã giảm giá
+            </Button>
+          </Stack>
         }
       />
+
+      {backendError && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          {backendError}
+        </Alert>
+      )}
 
       <Paper
         elevation={0}
@@ -295,14 +461,7 @@ export default function AdminCouponsPage() {
                       checked={coupon.dangHoatDong}
                       color="secondary"
                       aria-label={`Bật tắt ${coupon.maCode}`}
-                      onChange={() => {
-                        toggleCouponStatus(coupon.id);
-                        setToast(
-                          coupon.dangHoatDong
-                            ? `Đã tạm tắt mã ${coupon.maCode}.`
-                            : `Đã kích hoạt mã ${coupon.maCode}.`,
-                        );
-                      }}
+                      onChange={() => void handleToggleStatus(coupon)}
                     />
                   </TableCell>
                   <TableCell align="right">
@@ -462,16 +621,23 @@ export default function AdminCouponsPage() {
             </Stack>
           </DialogContent>
           <DialogActions sx={{ px: 3, py: 2 }}>
-            <Button onClick={() => setFormOpen(false)}>Hủy</Button>
+            <Button onClick={() => setFormOpen(false)} disabled={isSaving}>
+              Hủy
+            </Button>
             <Button
               type="submit"
               variant="contained"
+              disabled={isSaving}
               sx={{
                 bgcolor: "#5624d0",
                 "&:hover": { bgcolor: "#401b9c" },
               }}
             >
-              {form.id ? "Lưu cập nhật" : "Tạo mã"}
+              {isSaving
+                ? "Đang lưu..."
+                : form.id
+                  ? "Lưu cập nhật"
+                  : "Tạo mã"}
             </Button>
           </DialogActions>
         </Box>
@@ -491,13 +657,16 @@ export default function AdminCouponsPage() {
           </Typography>
         </DialogContent>
         <DialogActions sx={{ px: 3, pb: 2 }}>
-          <Button onClick={() => setDeleteTarget(null)}>Hủy</Button>
+          <Button onClick={() => setDeleteTarget(null)} disabled={isDeleting}>
+            Hủy
+          </Button>
           <Button
             variant="contained"
             color="error"
-            onClick={handleDeleteConfirm}
+            disabled={isDeleting}
+            onClick={() => void handleDeleteConfirm()}
           >
-            Xóa mã
+            {isDeleting ? "Đang xóa..." : "Xóa mã"}
           </Button>
         </DialogActions>
       </Dialog>

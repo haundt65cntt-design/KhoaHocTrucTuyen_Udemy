@@ -128,6 +128,32 @@ function saveAccessToken(token: string, user?: AuthUser) {
   }
 }
 
+export function syncCachedAuthSession(
+  userPatch: Partial<AuthUser>,
+  newToken?: string,
+) {
+  if (typeof window === "undefined") {
+    return;
+  }
+  const current = readCachedUser();
+  if (newToken) {
+    window.localStorage.setItem(ACCESS_TOKEN_KEY, newToken);
+  }
+  if (current) {
+    const nextUser: AuthUser = {
+      ...current,
+      ...userPatch,
+    };
+    if (userPatch.role === "GiangVien") {
+      markLocalInstructorEmail(nextUser.email);
+    }
+    saveCachedUser(nextUser, true);
+    window.dispatchEvent(new Event(AUTH_CHANGE_EVENT));
+  } else if (newToken) {
+    window.dispatchEvent(new Event(AUTH_CHANGE_EVENT));
+  }
+}
+
 function clearAccessToken() {
   if (typeof window !== "undefined") {
     const hadToken = window.localStorage.getItem(ACCESS_TOKEN_KEY) !== null;

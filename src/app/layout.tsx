@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Script from "next/script";
+import EmotionRegistry from "../components/emotion-registry";
 import { LanguageProvider } from "../i18n/language-provider";
 import "./globals.css";
 
@@ -9,43 +10,49 @@ export const metadata: Metadata = {
     "Khám phá các khóa học trực tuyến thực tiễn và phát triển kỹ năng cùng chuyên gia.",
 };
 
-const stripExtensionAttrsScript = `
-(function() {
-  var clean = function(root) {
-    if (!root || !root.querySelectorAll) return;
-    var nodes = root.querySelectorAll('[bis_skin_checked]');
-    for (var i = 0; i < nodes.length; i++) {
-      nodes[i].removeAttribute('bis_skin_checked');
-    }
-  };
-  clean(document);
-  if (typeof MutationObserver !== 'undefined') {
-    new MutationObserver(function(mutations) {
-      for (var i = 0; i < mutations.length; i++) {
-        var target = mutations[i].target;
-        if (target && target.nodeType === 1 && target.hasAttribute('bis_skin_checked')) {
-          target.removeAttribute('bis_skin_checked');
-        }
-        clean(target);
-      }
-    }).observe(document.documentElement, {
-      subtree: true,
-      attributes: true,
-      childList: true,
-      attributeFilter: ['bis_skin_checked']
-    });
-  }
-})();
-`;
-
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="vi" data-scroll-behavior="smooth" suppressHydrationWarning>
       <body suppressHydrationWarning>
-        <Script id="strip-extension-attrs" strategy="beforeInteractive">
-          {stripExtensionAttrsScript}
-        </Script>
-        <LanguageProvider>{children}</LanguageProvider>
+        <Script
+          id="remove-browser-extension-attributes"
+          strategy="beforeInteractive"
+          dangerouslySetInnerHTML={{
+            __html: `
+              (() => {
+                const clean = (root) => {
+                  if (!root) return;
+                  root.querySelectorAll?.("[bis_skin_checked]").forEach((node) => {
+                    node.removeAttribute("bis_skin_checked");
+                  });
+                };
+
+                clean(document);
+                if (typeof MutationObserver === "undefined") return;
+
+                new MutationObserver((mutations) => {
+                  for (const mutation of mutations) {
+                    const target = mutation.target;
+                    if (target?.nodeType === 1) {
+                      if (target.hasAttribute("bis_skin_checked")) {
+                        target.removeAttribute("bis_skin_checked");
+                      }
+                      clean(target);
+                    }
+                  }
+                }).observe(document.documentElement, {
+                  subtree: true,
+                  attributes: true,
+                  childList: true,
+                  attributeFilter: ["bis_skin_checked"],
+                });
+              })();
+            `,
+          }}
+        />
+        <EmotionRegistry>
+          <LanguageProvider>{children}</LanguageProvider>
+        </EmotionRegistry>
       </body>
     </html>
   );

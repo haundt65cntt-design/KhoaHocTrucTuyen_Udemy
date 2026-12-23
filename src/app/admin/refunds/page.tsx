@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Alert,
   Box,
   Button,
   Chip,
+  CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
@@ -28,6 +29,7 @@ import {
 import {
   CheckCircle as ApproveIcon,
   Cancel as RejectIcon,
+  Refresh as RefreshIcon,
   Search as SearchIcon,
 } from "@mui/icons-material";
 import { AdminPageHeader } from "../../../components/admin-page-header";
@@ -42,9 +44,71 @@ import {
   type AdminRefundStatus,
 } from "../../../lib/admin-store";
 import { useAdminStore } from "../../../lib/use-admin-store";
+import { getFriendlyApiErrorMessage } from "../../../services/api";
+import {
+  getAdminRefundsApi,
+  processAdminRefundApi,
+  type BackendRefundRecord,
+} from "../../../services/payments-api";
+
+function mapBackendRefundStatus(status: string): AdminRefundStatus {
+  switch (status) {
+    case "ThanhCong":
+      return "ThanhCong";
+    case "DaChapNhan":
+      return "DaChapNhan";
+    case "TuChoi":
+    case "DaTuChoi":
+      return "TuChoi";
+    case "ChoDuyet":
+    default:
+      return "ChoDuyet";
+  }
+}
+
+function mapBackendRefundToAdminRecord(
+  item: BackendRefundRecord,
+): AdminRefundRecord {
+  const refundId =
+    item.maYeuCau ??
+    item.maYeuCauHoanTien ??
+    item.maHoanTien ??
+    item.id ??
+    item.maDonHang;
+  const orderCode =
+    item.donHang?.maDonHangCode || `DH-${item.maDonHang}`;
+  const courseNames =
+    item.donHang?.chiTietDonHang
+      ?.map((c) => c.tenKhoaHocTaiThoiDiemMua || `Khóa học #${c.maKhoaHoc}`)
+      .join(", ") || `Đơn hàng ${orderCode}`;
+
+  return {
+    id: Number(refundId) || 0,
+    orderId: String(item.maDonHang),
+    maDonHangCode: orderCode,
+    tenHocVien:
+      item.nguoiDung?.hoTen ||
+      item.donHang?.nguoiDung?.hoTen ||
+      `Học viên #${item.maNguoiDung ?? ""}`,
+    emailHocVien:
+      item.nguoiDung?.email || item.donHang?.nguoiDung?.email || "—",
+    tenKhoaHoc: courseNames,
+    lyDo: item.lyDo,
+    soTienHoan:
+      Number(item.soTienHoan ?? item.donHang?.tongThanhToan ?? 0) || 0,
+    trangThai: mapBackendRefundStatus(item.trangThai),
+    ghiChuQuanTri: item.ghiChuQuanTri ?? "",
+    ngayYeuCau:
+      item.ngayTao || item.ngayYeuCau || new Date().toISOString(),
+  };
+}
 
 export default function AdminRefundsPage() {
   const { store, error } = useAdminStore();
+  const [backendRefunds, setBackendRefunds] = useState<AdminRefundRecord[]>([]);
+  const [hasLoadedBackend, setHasLoadedBackend] = useState(false);
+  const [isLoadingBackend, setIsLoadingBackend] = useState(true);
+  const [backendError, setBackendError] = useState("");
   const [tab, setTab] = useState<AdminRefundStatus | "ALL">("ALL");
   const [searchTerm, setSearchTerm] = useState("");
   const [activeRefund, setActiveRefund] = useState<AdminRefundRecord | null>(
@@ -52,12 +116,45 @@ export default function AdminRefundsPage() {
   );
   const [adminNote, setAdminNote] = useState("");
   const [noteError, setNoteError] = useState<string | null>(null);
+  const [isProcessing, setIsProcessing] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
+  const loadBackendRefunds = useCallback(async () => {
+    setIsLoadingBackend(true);
+    setBackendError("");
+    try {
+      const res = await getAdminRefundsApi(1, 50);
+      setBackendRefunds((res.items ?? []).map(mapBackendRefundToAdminRecord));
+      setHasLoadedBackend(true);
+    } catch (err) {
+      setBackendError(
+        getFriendlyApiErrorMessage(
+          err,
+          "Không thể tải danh sách hoàn tiền từ máy chủ.",
+        ),
+      );
+    } finally {
+      setIsLoadingBackend(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadBackendRefunds();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [loadBackendRefunds]);
+
+  const allRefunds = useMemo(() => {
+    if (hasLoadedBackend) {
+      return backendRefunds;
+    }
+    return store?.refunds ?? [];
+  }, [backendRefunds, hasLoadedBackend, store?.refunds]);
+
   const filteredRefunds = useMemo(() => {
-    if (!store) return [];
     const normalized = searchTerm.trim().toLowerCase();
-    return store.refunds.filter((refund) => {
+    return allRefunds.filter((refund) => {
       const matchesTab = tab === "ALL" || refund.trangThai === tab;
       const matchesQuery =
         !normalized ||
@@ -66,7 +163,7 @@ export default function AdminRefundsPage() {
         refund.tenKhoaHoc.toLowerCase().includes(normalized);
       return matchesTab && matchesQuery;
     });
-  }, [store, tab, searchTerm]);
+  }, [allRefunds, tab, searchTerm]);
 
   const openProcessModal = (refund: AdminRefundRecord) => {
     setActiveRefund(refund);
@@ -74,18 +171,57 @@ export default function AdminRefundsPage() {
     setNoteError(null);
   };
 
-  const handleDecision = (decision: "ThanhCong" | "TuChoi") => {
+  const handleDecision = async (decision: "ThanhCong" | "TuChoi") => {
     if (!activeRefund) return;
     if (decision === "TuChoi" && !adminNote.trim()) {
       setNoteError("Vui lòng nhập ghi chú lý do khi từ chối hoàn tiền.");
       return;
     }
+
+    const noteText =
+      adminNote.trim() ||
+      "Đã kiểm tra điều kiện hoàn tiền và xác nhận hoàn trả.";
+
+    const isBackendRefund = backendRefunds.some(
+      (r) => r.id === activeRefund.id,
+    );
+
+    if (isBackendRefund) {
+      const backendId = activeRefund.id;
+      setIsProcessing(true);
+      try {
+        const updated = await processAdminRefundApi(backendId, {
+          hanhDong: decision === "ThanhCong" ? "CHAP_NHAN" : "TU_CHOI",
+          ghiChuQuanTri: noteText,
+          soTienHoan: activeRefund.soTienHoan,
+        });
+        const mapped = mapBackendRefundToAdminRecord(updated);
+        setBackendRefunds((prev) =>
+          prev.map((item) => (item.id === activeRefund.id ? mapped : item)),
+        );
+        setToast(
+          decision === "ThanhCong"
+            ? `Đã phê duyệt hoàn ${formatVnd(activeRefund.soTienHoan)} cho đơn ${activeRefund.maDonHangCode}.`
+            : `Đã từ chối yêu cầu hoàn tiền đơn ${activeRefund.maDonHangCode}.`,
+        );
+        setActiveRefund(null);
+      } catch (err) {
+        setNoteError(
+          getFriendlyApiErrorMessage(
+            err,
+            "Không thể xử lý yêu cầu hoàn tiền trên máy chủ.",
+          ),
+        );
+      } finally {
+        setIsProcessing(false);
+      }
+      return;
+    }
+
     processRefundRequest({
       refundId: activeRefund.id,
       trangThai: decision,
-      ghiChuQuanTri:
-        adminNote.trim() ||
-        "Đã kiểm tra điều kiện hoàn tiền và xác nhận hoàn trả.",
+      ghiChuQuanTri: noteText,
     });
     setToast(
       decision === "ThanhCong"
@@ -96,12 +232,12 @@ export default function AdminRefundsPage() {
   };
 
   if (error) return <Alert severity="error">{error}</Alert>;
-  if (!store) return null;
+  if (!store && isLoadingBackend) return null;
 
-  const pendingCount = store.refunds.filter(
+  const pendingCount = allRefunds.filter(
     (r) => r.trangThai === "ChoDuyet",
   ).length;
-  const doneCount = store.refunds.filter(
+  const doneCount = allRefunds.filter(
     (r) => r.trangThai === "ThanhCong" || r.trangThai === "DaChapNhan",
   ).length;
 
@@ -110,7 +246,27 @@ export default function AdminRefundsPage() {
       <AdminPageHeader
         title="Quản lý hoàn tiền"
         subtitle="Xem xét lý do yêu cầu hoàn tiền của học viên, đối soát chính sách hoàn trả và cập nhật trạng thái đơn hàng."
+        action={
+          <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
+            {isLoadingBackend && <CircularProgress size={18} />}
+            <Button
+              variant="outlined"
+              startIcon={<RefreshIcon />}
+              disabled={isLoadingBackend}
+              onClick={() => void loadBackendRefunds()}
+              sx={{ textTransform: "none", fontWeight: 600 }}
+            >
+              Làm mới
+            </Button>
+          </Stack>
+        }
       />
+
+      {backendError && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          {backendError}
+        </Alert>
+      )}
 
       <Paper
         elevation={0}
@@ -129,7 +285,7 @@ export default function AdminRefundsPage() {
           scrollButtons="auto"
           sx={{ px: 2, borderBottom: "1px solid #e4e7ec" }}
         >
-          <Tab label={`Tất cả (${store.refunds.length})`} value="ALL" />
+          <Tab label={`Tất cả (${allRefunds.length})`} value="ALL" />
           <Tab label={`Chờ duyệt (${pendingCount})`} value="ChoDuyet" />
           <Tab label={`Đã hoàn tiền (${doneCount})`} value="ThanhCong" />
           <Tab label="Đã từ chối" value="TuChoi" />
@@ -318,14 +474,17 @@ export default function AdminRefundsPage() {
               </Stack>
             </DialogContent>
             <DialogActions sx={{ px: 3, py: 2, gap: 1 }}>
-              <Button onClick={() => setActiveRefund(null)}>Đóng</Button>
+              <Button onClick={() => setActiveRefund(null)} disabled={isProcessing}>
+                Đóng
+              </Button>
               {activeRefund.trangThai === "ChoDuyet" && (
                 <>
                   <Button
                     variant="outlined"
                     color="error"
                     startIcon={<RejectIcon />}
-                    onClick={() => handleDecision("TuChoi")}
+                    disabled={isProcessing}
+                    onClick={() => void handleDecision("TuChoi")}
                   >
                     Từ chối
                   </Button>
@@ -333,9 +492,10 @@ export default function AdminRefundsPage() {
                     variant="contained"
                     color="success"
                     startIcon={<ApproveIcon />}
-                    onClick={() => handleDecision("ThanhCong")}
+                    disabled={isProcessing}
+                    onClick={() => void handleDecision("ThanhCong")}
                   >
-                    Chấp nhận hoàn tiền
+                    {isProcessing ? "Đang xử lý..." : "Chấp nhận hoàn tiền"}
                   </Button>
                 </>
               )}
