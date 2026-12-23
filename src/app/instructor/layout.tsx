@@ -187,7 +187,8 @@ export default function InstructorLayout({
 
           <List sx={{ px: 2 }}>
             {menuItems.map((item) => {
-              const isActive = pathname === item.href;
+              const isActive =
+                pathname === item.href || pathname.startsWith(`${item.href}/`);
               return (
                 <ListItemButton
                   key={item.text}

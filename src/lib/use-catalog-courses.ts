@@ -42,6 +42,7 @@ export interface StoredLectureItem {
   type?: "video" | "article";
   isPreview?: boolean;
   videoUrl?: string;
+  videoFileName?: string;
   videoPreviewUrl?: string;
 }
 
@@ -70,6 +71,7 @@ export interface StoredInstructorCourse {
   practiceTests?: number;
   learningOutcomes?: string[];
   requirements?: string[];
+  targetAudiences?: string[];
   sections?: StoredSectionItem[];
   status?: string;
   studentsCount?: number;

@@ -44,7 +44,10 @@ import {
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import HlsVideoPlayer from "../../../../../components/hls-video-player";
+import InstructorLocalCourseEditForm from "../../../../../components/instructor-local-course-edit-form";
 import { slugifyVietnamese } from "../../../../../lib/admin-store";
+import { useAuthSession } from "../../../../../lib/use-auth-session";
+import { useStoredInstructorCourses } from "../../../../../lib/use-catalog-courses";
 import { getFriendlyApiErrorMessage } from "../../../../../services/api";
 import {
   getCategories,
@@ -109,7 +112,18 @@ function getCourseStatusLabel(status: string): string {
 export default function EditInstructorCoursePage() {
   const params = useParams<{ id: string }>();
   const courseId = String(params?.id ?? "");
+  const auth = useAuthSession();
+  const storedCourses = useStoredInstructorCourses();
 
+  const localCourse = storedCourses.find(
+    (item) => String(item.id) === courseId,
+  );
+  const parsedCourseIdNum = Number(courseId);
+  const isLikelyLocalOnlyId =
+    Boolean(localCourse) &&
+    (!Number.isFinite(parsedCourseIdNum) || parsedCourseIdNum >= 1_000_000_000_000);
+
+  const [fallbackLocalMode, setFallbackLocalMode] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [actionError, setActionError] = useState("");
@@ -164,7 +178,15 @@ export default function EditInstructorCoursePage() {
   const [r2Status, setR2Status] = useState<string>("");
 
   const loadAll = useCallback(async () => {
-    if (!courseId) return;
+    if (
+      !courseId ||
+      auth.status !== "signed-in" ||
+      !auth.user ||
+      auth.user.role !== "GiangVien" ||
+      isLikelyLocalOnlyId
+    ) {
+      return;
+    }
     setIsLoading(true);
     setLoadError("");
     try {
@@ -173,6 +195,17 @@ export default function EditInstructorCoursePage() {
         getCourseById(courseId),
         getCourseSections(courseId),
       ]);
+
+      if (
+        typeof courseDetail.maGiangVien !== "number" ||
+        courseDetail.maGiangVien !== auth.user.id
+      ) {
+        setCourse(null);
+        setLoadError(
+          "Bạn không có quyền chỉnh sửa khóa học này. Chỉ giảng viên đã tạo ra khóa học mới có thể chỉnh sửa.",
+        );
+        return;
+      }
 
       const sectionsWithLessons = await Promise.all(
         rawSections.map(async (sec) => {
@@ -214,23 +247,38 @@ export default function EditInstructorCoursePage() {
       setEditingSectionTitles(sectionTitleMap);
       setVodStatuses((prev) => ({ ...prev, ...statusMap }));
     } catch (err) {
+      if (localCourse) {
+        setFallbackLocalMode(true);
+        return;
+      }
+      const rawMessage = getFriendlyApiErrorMessage(
+        err,
+        "Không thể tải dữ liệu khóa học từ máy chủ.",
+      );
       setLoadError(
-        getFriendlyApiErrorMessage(
-          err,
-          "Không thể tải dữ liệu khóa học từ máy chủ.",
-        ),
+        rawMessage === "Failed to fetch"
+          ? "Không thể kết nối máy chủ API khóa học (http://localhost:3001) hoặc không tìm thấy khóa học cục bộ."
+          : rawMessage,
       );
     } finally {
       setIsLoading(false);
     }
-  }, [courseId]);
+  }, [auth.status, auth.user, courseId, isLikelyLocalOnlyId, localCourse]);
 
   useEffect(() => {
+    if (
+      auth.status !== "signed-in" ||
+      !auth.user ||
+      auth.user.role !== "GiangVien" ||
+      isLikelyLocalOnlyId
+    ) {
+      return;
+    }
     const timer = window.setTimeout(() => {
       void loadAll();
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [loadAll]);
+  }, [auth.status, auth.user, isLikelyLocalOnlyId, loadAll]);
 
   const handleSaveCourse = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -604,6 +652,70 @@ export default function EditInstructorCoursePage() {
       );
     }
   };
+
+  if (auth.status === "loading") {
+    return (
+      <Container maxWidth="lg" sx={{ py: 5 }}>
+        <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }}>
+          <CircularProgress size={22} />
+          <Typography>Đang xác thực tài khoản giảng viên...</Typography>
+        </Stack>
+      </Container>
+    );
+  }
+
+  if (
+    auth.status !== "signed-in" ||
+    !auth.user ||
+    auth.user.role !== "GiangVien"
+  ) {
+    return (
+      <Container maxWidth="lg" sx={{ py: 5 }}>
+        <Alert severity="error" sx={{ mb: 2 }}>
+          Chỉ tài khoản giảng viên mới có quyền truy cập trang chỉnh sửa khóa học.
+        </Alert>
+        <Button
+          component={Link}
+          href="/instructor/courses"
+          variant="outlined"
+          startIcon={<ArrowBackIcon />}
+        >
+          Quay lại danh sách khóa học
+        </Button>
+      </Container>
+    );
+  }
+
+  if ((isLikelyLocalOnlyId || fallbackLocalMode) && localCourse) {
+    const isLocalCreator =
+      typeof localCourse.ownerId === "number" &&
+      localCourse.ownerId === auth.user.id;
+
+    if (!isLocalCreator) {
+      return (
+        <Container maxWidth="lg" sx={{ py: 5 }}>
+          <Alert severity="error" sx={{ mb: 2 }}>
+            Bạn không có quyền chỉnh sửa khóa học này. Chỉ giảng viên đã tạo ra khóa học mới có thể chỉnh sửa.
+          </Alert>
+          <Button
+            component={Link}
+            href="/instructor/courses"
+            variant="outlined"
+            startIcon={<ArrowBackIcon />}
+          >
+            Quay lại danh sách khóa học
+          </Button>
+        </Container>
+      );
+    }
+
+    return (
+      <InstructorLocalCourseEditForm
+        key={String(localCourse.id)}
+        initialCourse={localCourse}
+      />
+    );
+  }
 
   if (isLoading) {
     return (

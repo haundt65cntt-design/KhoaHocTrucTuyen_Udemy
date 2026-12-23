@@ -34,8 +34,15 @@ import { useRouter } from "next/navigation";
 import { saveMedia } from "../../../../lib/media-store";
 import { slugifyVietnamese } from "../../../../lib/admin-store";
 import { useAuthSession } from "../../../../lib/use-auth-session";
-import { INSTRUCTOR_COURSES_EVENT } from "../../../../lib/use-catalog-courses";
-import { getFriendlyApiErrorMessage } from "../../../../services/api";
+import {
+  INSTRUCTOR_COURSES_EVENT,
+  INSTRUCTOR_COURSES_KEY,
+  type StoredInstructorCourse,
+} from "../../../../lib/use-catalog-courses";
+import {
+  ApiRequestError,
+  getFriendlyApiErrorMessage,
+} from "../../../../services/api";
 import {
   getCategories,
   type BackendCategory,
@@ -481,17 +488,101 @@ export default function CreateCoursePage() {
     try {
       // Bước 1: Tạo khóa học để lấy courseId
       setSaveStatusText("Đang tạo thông tin khóa học...");
-      const createdCourse = await createCourseApi({
-        tenKhoaHoc: title,
-        maDanhMuc: formData.maDanhMuc,
-        duongDan: `${baseSlug}-${Date.now().toString().slice(-4)}`,
-        moTaNgan: formData.description.trim().slice(0, 200) || title,
-        moTaChiTiet: formData.description.trim() || title,
-        anhBia: formData.coverImageUrl.trim() || undefined,
-        giaGoc: origPrice,
-        giaKhuyenMai: salePrice,
-        trinhDo: formData.level,
-      });
+      let createdCourse;
+      try {
+        createdCourse = await createCourseApi({
+          tenKhoaHoc: title,
+          maDanhMuc: formData.maDanhMuc,
+          duongDan: `${baseSlug}-${Date.now().toString().slice(-4)}`,
+          moTaNgan: formData.description.trim().slice(0, 200) || title,
+          moTaChiTiet: formData.description.trim() || title,
+          anhBia: formData.coverImageUrl.trim() || undefined,
+          giaGoc: origPrice,
+          giaKhuyenMai: salePrice,
+          trinhDo: formData.level,
+        });
+      } catch (createErr) {
+        const isBackendUnavailable =
+          createErr instanceof TypeError ||
+          (createErr instanceof Error &&
+            createErr.message === "Failed to fetch") ||
+          (createErr instanceof ApiRequestError && createErr.status === 404);
+
+        if (!isBackendUnavailable) {
+          throw createErr;
+        }
+
+        // Lưu cục bộ khi backend khóa học chưa khởi chạy
+        const localCourseId = String(Date.now());
+        setSaveStatusText("Máy chủ API chưa sẵn sàng, đang lưu khóa học cục bộ...");
+        let localThumbnailUrl = formData.coverImageUrl.trim();
+        if (thumbnailFile) {
+          localThumbnailUrl = `media:thumbnail:${localCourseId}`;
+          await saveMedia(localThumbnailUrl, thumbnailFile);
+        }
+
+        const savedSections = await Promise.all(
+          sections.map(async (section) => ({
+            ...section,
+            lectures: await Promise.all(
+              section.lectures.map(async (lecture) => {
+                let videoUrl = lecture.videoUrl;
+                if (lecture.type === "video" && lecture.videoFile) {
+                  videoUrl = `media:lecture:${localCourseId}:${lecture.id}`;
+                  await saveMedia(videoUrl, lecture.videoFile);
+                }
+                return {
+                  id: lecture.id,
+                  title: lecture.title,
+                  duration: lecture.duration,
+                  type: lecture.type,
+                  isPreview: lecture.isPreview,
+                  videoUrl,
+                  videoFileName: lecture.videoFileName,
+                };
+              }),
+            ),
+          })),
+        );
+
+        const newLocalCourse: StoredInstructorCourse = {
+          id: localCourseId,
+          ownerId: auth.user.id,
+          ownerEmail: auth.user.email,
+          instructor: auth.user.name,
+          thumbnailUrl: localThumbnailUrl,
+          title,
+          category: formData.category,
+          language: formData.language,
+          level: formData.level,
+          price: salePrice,
+          originalPrice: origPrice,
+          description: formData.description.trim() || title,
+          learningOutcomes: learningOutcomes.filter(
+            (item) => item.trim() !== "",
+          ),
+          requirements: requirements.filter((item) => item.trim() !== ""),
+          targetAudiences: targetAudiences.filter((item) => item.trim() !== ""),
+          sections: savedSections,
+          status: "published",
+          studentsCount: 0,
+        };
+
+        const raw = localStorage.getItem(INSTRUCTOR_COURSES_KEY);
+        const existing: unknown = raw ? JSON.parse(raw) : [];
+        const updatedList = Array.isArray(existing)
+          ? [newLocalCourse, ...existing]
+          : [newLocalCourse];
+        localStorage.setItem(
+          INSTRUCTOR_COURSES_KEY,
+          JSON.stringify(updatedList),
+        );
+        window.dispatchEvent(new Event(INSTRUCTOR_COURSES_EVENT));
+        setSaveStatusText("Đã lưu khóa học cục bộ! Đang chuyển trang...");
+        setIsSaving(false);
+        router.push("/instructor/courses");
+        return;
+      }
       const courseId = createdCourse.maKhoaHoc;
 
       let globalLessonOrder = 0;
