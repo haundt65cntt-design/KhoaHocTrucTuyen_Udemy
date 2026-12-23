@@ -1,4 +1,21 @@
-import { VOD_API_URL, apiRequest } from "./api";
+import { API_URL, VOD_API_URL, apiRequest } from "./api";
+
+async function vodRequest<T>(
+  endpoint: string,
+  options: RequestInit = {},
+): Promise<T> {
+  try {
+    return await apiRequest<T>(endpoint, options, VOD_API_URL);
+  } catch (error) {
+    const isNetworkError =
+      error instanceof TypeError ||
+      (error instanceof Error && error.message === "Failed to fetch");
+    if (isNetworkError && VOD_API_URL !== API_URL) {
+      return apiRequest<T>(endpoint, options, API_URL);
+    }
+    throw error;
+  }
+}
 
 export type VideoStatus = "UPLOADING" | "PROCESSING" | "READY" | "FAILED";
 
@@ -76,13 +93,12 @@ export async function requestLessonUploadUrl(
     fileSize?: number;
   } = {},
 ): Promise<UploadUrlResponse> {
-  return apiRequest<UploadUrlResponse>(
+  return vodRequest<UploadUrlResponse>(
     `/vod/lessons/${encodeURIComponent(String(lessonId))}/upload-url`,
     {
       method: "POST",
       body: JSON.stringify(input),
     },
-    VOD_API_URL,
   );
 }
 
@@ -134,17 +150,16 @@ export function uploadFileToPresignedUrl(
 export async function processLessonVideo(
   lessonId: string | number,
   input?: {
-rawKey?: string;
+    rawKey?: string;
     durationSeconds?: number;
   },
 ): Promise<ProcessVideoResponse> {
-  return apiRequest<ProcessVideoResponse>(
+  return vodRequest<ProcessVideoResponse>(
     `/vod/lessons/${encodeURIComponent(String(lessonId))}/process`,
     {
       method: "POST",
       body: input ? JSON.stringify(input) : undefined,
     },
-    VOD_API_URL,
   );
 }
 
@@ -164,25 +179,20 @@ type RawPlaybackResponse = {
 };
 
 export async function testR2Connection(): Promise<TestR2Response> {
-  return apiRequest<TestR2Response>(
-    "/vod/test-r2",
-    {
-      method: "GET",
-    },
-    VOD_API_URL,
-  );
+  return vodRequest<TestR2Response>("/vod/test-r2", {
+    method: "GET",
+  });
 }
 
 export async function getLessonPlayback(
   lessonId: string | number,
 ): Promise<PlaybackResponse> {
-  const raw = await apiRequest<RawPlaybackResponse>(
+  const raw = await vodRequest<RawPlaybackResponse>(
     `/vod/lessons/${encodeURIComponent(String(lessonId))}/playback`,
     {
       method: "GET",
       cache: "no-store",
     },
-    VOD_API_URL,
   );
 
   return {
@@ -220,7 +230,7 @@ export async function saveLessonProgress(
     Math.round(input.duration * 100) / 100,
   );
 
-  return apiRequest<LessonProgressResponse>(
+  return vodRequest<LessonProgressResponse>(
     `/vod/lessons/${encodeURIComponent(String(lessonId))}/progress`,
     {
       method: "POST",
@@ -229,7 +239,6 @@ export async function saveLessonProgress(
         duration,
       }),
     },
-    VOD_API_URL,
   );
 }
 

@@ -117,8 +117,13 @@ export default function HlsVideoPlayer({
           return;
         }
 
-        const msg =
-          "Không thể phát video HLS. Kiểm tra quyền truy cập hoặc kết nối mạng.";
+        const statusCode =
+          data.response && typeof data.response.code === "number"
+            ? data.response.code
+            : undefined;
+        const msg = statusCode
+          ? `Không thể phát video HLS (HTTP ${statusCode}). Kiểm tra quyền truy cập hoặc kết nối mạng.`
+          : "Không thể phát video HLS. Kiểm tra quyền truy cập hoặc kết nối mạng.";
         setPlaybackIssue({ src, message: msg });
         hls.destroy();
         onErrorRef.current?.(msg);

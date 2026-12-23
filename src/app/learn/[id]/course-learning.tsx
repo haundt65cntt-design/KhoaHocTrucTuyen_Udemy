@@ -6,6 +6,7 @@ import CheckCircleRoundedIcon from "@mui/icons-material/CheckCircleRounded";
 import HlsVideoPlayer from "../../../components/hls-video-player";
 import { useLanguage } from "../../../i18n/language-provider";
 import { getCourseLessons } from "../../../lib/course-lessons";
+import { getMediaBlob } from "../../../lib/media-store";
 import {
   getCoursePurchaseStatus,
   saveCourseProgress,
@@ -119,6 +120,10 @@ export default function CourseLearning({
     error: "",
   });
   const [vodReloadNonce, setVodReloadNonce] = useState(0);
+  const [vodFallbackState, setVodFallbackState] = useState<{
+    lessonId: string;
+    url: string;
+  }>({ lessonId: "", url: "" });
 
   const progress = store?.progress.find((item) => item.courseId === course.id);
   const completedLessonIds = progress?.completedLessonIds ?? [];
@@ -161,14 +166,34 @@ export default function CourseLearning({
     activeVodPlayback?.videoStatus === "READY" && activeVodPlayback.manifestUrl
       ? resolvePlaybackManifestUrl(activeVodPlayback.manifestUrl)
       : undefined;
+  const vodFallbackSrc =
+    activeVodLessonId && vodFallbackState.lessonId === activeVodLessonId
+      ? vodFallbackState.url
+      : "";
+  const isVodUnsettledOrFailed = Boolean(
+    activeVodLessonId &&
+      vodState.lessonId === activeVodLessonId &&
+      (vodState.error ||
+        (activeVodPlayback && activeVodPlayback.videoStatus !== "READY")),
+  );
+  const isSavedUrlBackendHls = Boolean(
+    lessonVideoUrl && lessonVideoUrl.includes("/vod/lessons/"),
+  );
+  const usableSavedVideoUrl =
+    isVodUnsettledOrFailed && isSavedUrlBackendHls ? undefined : savedVideoUrl;
   const activeVideoSource =
     canWatchActiveLesson && activeLesson
       ? activeVideoSources[activeLesson.id] ??
         (vodManifestSrc
           ? { type: "file" as const, src: vodManifestSrc }
-          : savedVideoUrl
-            ? { type: "file" as const, src: savedVideoUrl }
-            : undefined)
+          : vodFallbackSrc &&
+              (isVodUnsettledOrFailed ||
+                !usableSavedVideoUrl ||
+                isSavedUrlBackendHls)
+            ? { type: "file" as const, src: vodFallbackSrc }
+            : usableSavedVideoUrl
+              ? { type: "file" as const, src: usableSavedVideoUrl }
+              : undefined)
       : undefined;
   const completedCount = lessons.filter((lesson) =>
     completedLessonIds.includes(lesson.id),
@@ -229,6 +254,38 @@ export default function CourseLearning({
       }
     };
   }, [activeVodLessonId, canWatchActiveLesson, vodReloadNonce]);
+
+  useEffect(() => {
+    if (!canWatchActiveLesson || !activeVodLessonId) {
+      return;
+    }
+
+    let disposed = false;
+    let createdUrl = "";
+
+    getMediaBlob(`media:vod-fallback:${activeVodLessonId}`)
+      .then((blob) => {
+        if (!blob) return;
+        const objectUrl = URL.createObjectURL(blob);
+        if (disposed) {
+          URL.revokeObjectURL(objectUrl);
+          return;
+        }
+        createdUrl = objectUrl;
+        setVodFallbackState({
+          lessonId: activeVodLessonId,
+          url: objectUrl,
+        });
+      })
+      .catch(() => {});
+
+    return () => {
+      disposed = true;
+      if (createdUrl) {
+        URL.revokeObjectURL(createdUrl);
+      }
+    };
+  }, [activeVodLessonId, canWatchActiveLesson]);
 
   const shouldTrackVodProgress = Boolean(
     activeVodLessonId && isEnrolled && !isAuthorOrAdmin,
@@ -423,18 +480,32 @@ export default function CourseLearning({
                 vodState.error ? (
                 <div className={styles.playerPlaceholder}>
                   <p>Không thể phát video bài học</p>
-                  <span>{vodState.error}</span>
-                  <button
-                    type="button"
-                    onClick={() => setVodReloadNonce((n) => n + 1)}
-                    style={{
-                      marginTop: "10px",
-                      padding: "6px 14px",
-                      cursor: "pointer",
-                    }}
-                  >
-                    Thử lại
-                  </button>
+                  <span>
+                    {vodState.error.toLowerCase().includes("chưa sẵn sàng") &&
+                    isAuthorOrAdmin
+                      ? "Video này đang chờ máy chủ nén HLS và chưa có bản xem trước cục bộ trên trình duyệt. Vào Chỉnh sửa khóa học → bấm \"Đổi video MP4\" để tải lại nếu cần xem ngay."
+                      : vodState.error}
+                  </span>
+                  <div style={{ display: "flex", gap: "10px", marginTop: "10px" }}>
+                    <button
+                      type="button"
+                      onClick={() => setVodReloadNonce((n) => n + 1)}
+                      style={{
+                        padding: "6px 14px",
+                        cursor: "pointer",
+                      }}
+                    >
+                      Thử lại
+                    </button>
+                    {isAuthorOrAdmin && (
+                      <Link
+                        className={styles.primaryLink}
+                        href={`/instructor/courses/${course.id}/edit`}
+                      >
+                        Mở trang chỉnh sửa
+                      </Link>
+                    )}
+                  </div>
                 </div>
               ) : activeVodLessonId &&
                 activeVodPlayback &&
