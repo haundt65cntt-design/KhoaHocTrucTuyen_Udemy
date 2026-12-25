@@ -10,13 +10,18 @@ import {
   type CurriculumSection,
 } from "./course-catalog";
 import { type AuthUser } from "./auth-api";
-import { useAuthSession } from "./use-auth-session";
+import { type ServerCourseSnapshot } from "./course-meta-store";
 import { getMediaBlob } from "./media-store";
+import { getCoursePurchaseStatus } from "./student-store";
+import { useAuthSession } from "./use-auth-session";
+import { useStudentStore } from "./use-student-store";
+import { ApiRequestError } from "../services/api";
 import {
   getCategories,
   type BackendCategory,
 } from "../services/categories-api";
 import {
+  deleteCourseApi,
   getCourseById,
   getMyCourses,
   getPublicCourses,
@@ -29,12 +34,52 @@ import {
   type BackendLesson,
   type BackendSection,
 } from "../services/curriculum-api";
+import { getMyOrdersApi } from "../services/payments-api";
 import { getCourseReviewsApi } from "../services/reviews-api";
+
+export type { ServerCourseSnapshot };
 
 export const INSTRUCTOR_COURSES_KEY = "instructor_created_courses";
 export const INSTRUCTOR_COURSES_EVENT = "instructor-courses-change";
 const COURSE_EXTRA_DETAILS_KEY = "course_extra_details";
 const COURSE_CURRICULUM_CACHE_KEY = "course_curriculum_cache";
+const DELETED_COURSES_KEY = "deleted_course_ids";
+
+export function getLocalDeletedCourseIds(): Set<string> {
+  if (typeof window === "undefined") {
+    return new Set();
+  }
+  try {
+    const raw = window.localStorage.getItem(DELETED_COURSES_KEY);
+    if (!raw) return new Set();
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.map((item) => String(item).trim()).filter(Boolean));
+  } catch {
+    return new Set();
+  }
+}
+
+export function isCourseMarkedDeletedLocally(
+  courseId: string | number,
+): boolean {
+  return getLocalDeletedCourseIds().has(String(courseId).trim());
+}
+
+export function markCourseDeletedLocally(courseId: string | number): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  const idStr = String(courseId).trim();
+  if (!idStr) return;
+  try {
+    const next = getLocalDeletedCourseIds();
+    next.add(idStr);
+    window.localStorage.setItem(DELETED_COURSES_KEY, JSON.stringify([...next]));
+  } catch {
+    // Bỏ qua nếu không lưu được vào localStorage
+  }
+}
 
 type CachedCurriculumEntry = {
   sections: BackendSection[];
@@ -237,6 +282,9 @@ export async function syncCourseMetaToServer(
     extraDetails?: CourseExtraDetails;
     thumbnailDataUrl?: string;
     clearThumbnail?: boolean;
+    isDeleted?: boolean;
+    deletedAt?: string;
+    courseSnapshot?: ServerCourseSnapshot;
   },
 ): Promise<void> {
   if (typeof window === "undefined") {
@@ -267,6 +315,9 @@ export async function syncCourseMetaToServer(
         extraDetails: payload.extraDetails,
         thumbnailDataUrl: payload.thumbnailDataUrl,
         clearThumbnail: payload.clearThumbnail,
+        isDeleted: payload.isDeleted,
+        deletedAt: payload.deletedAt,
+        courseSnapshot: payload.courseSnapshot,
       }),
     });
   } catch {
@@ -279,6 +330,9 @@ export async function fetchServerCourseMeta(courseId: string | number): Promise<
   lessonsBySection: Map<number, BackendLesson[]>;
   extraDetails: CourseExtraDetails | null;
   thumbnailDataUrl: string;
+  isDeleted: boolean;
+  deletedAt: string;
+  courseSnapshot: ServerCourseSnapshot | null;
 } | null> {
   if (typeof window === "undefined") {
     return null;
@@ -296,6 +350,9 @@ export async function fetchServerCourseMeta(courseId: string | number): Promise<
       lessonsBySection?: unknown;
       extraDetails?: unknown;
       thumbnailDataUrl?: unknown;
+      isDeleted?: unknown;
+      deletedAt?: unknown;
+      courseSnapshot?: unknown;
     };
     const sections = Array.isArray(data.sections)
       ? (data.sections as BackendSection[])
@@ -323,40 +380,81 @@ export async function fetchServerCourseMeta(courseId: string | number): Promise<
         : null;
     const thumbnailDataUrl =
       typeof data.thumbnailDataUrl === "string" ? data.thumbnailDataUrl : "";
+    const isDeleted = data.isDeleted === true;
+    const deletedAt = typeof data.deletedAt === "string" ? data.deletedAt : "";
+    const courseSnapshot =
+      data.courseSnapshot &&
+      typeof data.courseSnapshot === "object" &&
+      !Array.isArray(data.courseSnapshot)
+        ? (data.courseSnapshot as ServerCourseSnapshot)
+        : null;
 
     return {
       sections,
       lessonsBySection: lessonsMap,
       extraDetails: extraRaw,
       thumbnailDataUrl,
+      isDeleted,
+      deletedAt,
+      courseSnapshot,
     };
   } catch {
     return null;
   }
 }
 
-async function fetchServerThumbnails(): Promise<Record<string, string>> {
+export type ServerDeletedCourseEntry = {
+  snapshot: ServerCourseSnapshot;
+  thumbnailDataUrl?: string;
+  deletedAt?: string;
+};
+
+export async function fetchServerCatalogMeta(): Promise<{
+  thumbnails: Record<string, string>;
+  deletedIds: string[];
+  deletedCourses: Record<string, ServerDeletedCourseEntry>;
+}> {
   if (typeof window === "undefined") {
-    return {};
+    return { thumbnails: {}, deletedIds: [], deletedCourses: {} };
   }
   try {
     const res = await fetch("/api/course-meta", { cache: "no-store" });
     if (!res.ok) {
-      return {};
+      return { thumbnails: {}, deletedIds: [], deletedCourses: {} };
     }
-    const data = (await res.json()) as { thumbnails?: Record<string, unknown> };
-    if (!data.thumbnails || typeof data.thumbnails !== "object") {
-      return {};
+    const data = (await res.json()) as {
+      thumbnails?: Record<string, unknown>;
+      deletedIds?: unknown;
+      deletedCourses?: Record<string, unknown>;
+    };
+    const thumbnails: Record<string, string> = {};
+    if (data.thumbnails && typeof data.thumbnails === "object") {
+      Object.entries(data.thumbnails).forEach(([id, url]) => {
+        if (typeof url === "string" && url) {
+          thumbnails[`media:thumbnail:${id}`] = url;
+        }
+      });
     }
-    const result: Record<string, string> = {};
-    Object.entries(data.thumbnails).forEach(([id, url]) => {
-      if (typeof url === "string" && url) {
-        result[`media:thumbnail:${id}`] = url;
-      }
-    });
-    return result;
+    const deletedIds = Array.isArray(data.deletedIds)
+      ? data.deletedIds.map((id) => String(id).trim()).filter(Boolean)
+      : [];
+    const deletedCourses: Record<string, ServerDeletedCourseEntry> = {};
+    if (data.deletedCourses && typeof data.deletedCourses === "object") {
+      Object.entries(data.deletedCourses).forEach(([id, entry]) => {
+        if (
+          entry &&
+          typeof entry === "object" &&
+          "snapshot" in entry &&
+          entry.snapshot &&
+          typeof entry.snapshot === "object"
+        ) {
+          deletedCourses[id] = entry as ServerDeletedCourseEntry;
+        }
+      });
+    }
+    return { thumbnails, deletedIds, deletedCourses };
   } catch {
-    return {};
+    return { thumbnails: {}, deletedIds: [], deletedCourses: {} };
   }
 }
 
@@ -588,6 +686,174 @@ export function mapBackendListItemToCourse(
   };
 }
 
+function buildCourseDetailsFromCurriculum(params: {
+  courseId: number;
+  sections: BackendSection[];
+  lessonsBySection: Map<number, BackendLesson[]>;
+  description?: string | null;
+  shortDescription?: string | null;
+  level?: string | null;
+  extraOverride?: CourseExtraDetails | null;
+}): CourseDetails {
+  const {
+    courseId,
+    sections,
+    lessonsBySection,
+    description,
+    shortDescription,
+    level,
+    extraOverride,
+  } = params;
+
+  let curriculum: CurriculumSection[] = sections.map((sec) => {
+    const rawLessons = lessonsBySection.get(sec.maChuongHoc) ?? [];
+    const lessonItems: CurriculumLesson[] = rawLessons.map((lesson) => ({
+      id: String(lesson.maBaiHoc),
+      vodLessonId: lesson.loaiBaiHoc === "Video" ? lesson.maBaiHoc : undefined,
+      videoStatus: lesson.trangThaiVideo ?? undefined,
+      title: lesson.tenBaiHoc,
+      duration: formatDurationSeconds(lesson.thoiLuongGiay),
+      type: lesson.loaiBaiHoc === "VanBan" ? "article" : "video",
+      isPreview: Boolean(lesson.laBaiHocXemThu),
+      videoUrl:
+        lesson.duongDanHLS || lesson.trangThaiVideo === "READY"
+          ? `/vod/lessons/${lesson.maBaiHoc}/hls/master.m3u8`
+          : lesson.duongDanNoiDung ?? "",
+    }));
+
+    return {
+      title: sec.tenChuong,
+      lessons: lessonItems.map((l) => l.title),
+      lessonItems,
+    };
+  });
+
+  if (curriculum.length === 0) {
+    const fallbackStatic = staticCourseDetails[courseId];
+    if (fallbackStatic?.curriculum?.length) {
+      curriculum = fallbackStatic.curriculum;
+    } else {
+      curriculum = [
+        {
+          title: "Chương 1: Tổng quan & Giới thiệu khóa học",
+          lessons: ["Giới thiệu nội dung và mục tiêu khóa học"],
+          lessonItems: [
+            {
+              id: `preview-${courseId}-1`,
+              vodLessonId: courseId,
+              title: "Giới thiệu nội dung và mục tiêu khóa học",
+              duration: "05:00",
+              type: "video",
+              isPreview: true,
+              videoUrl: `/vod/lessons/${courseId}/hls/master.m3u8`,
+            },
+          ],
+        },
+      ];
+    }
+  }
+
+  const localExtra = getCourseExtraDetails(courseId);
+  const customOutcomes =
+    localExtra?.learningOutcomes && localExtra.learningOutcomes.length > 0
+      ? localExtra.learningOutcomes
+      : extraOverride?.learningOutcomes ?? [];
+  const customRequirements =
+    localExtra?.requirements && localExtra.requirements.length > 0
+      ? localExtra.requirements
+      : extraOverride?.requirements ?? [];
+  const customAudiences =
+    localExtra?.targetAudiences && localExtra.targetAudiences.length > 0
+      ? localExtra.targetAudiences
+      : extraOverride?.targetAudiences ?? [];
+
+  return {
+    description:
+      description?.trim() ||
+      shortDescription?.trim() ||
+      "Khóa học thực hành chi tiết từng bước từ giảng viên.",
+    outcomes:
+      customOutcomes.length > 0
+        ? customOutcomes
+        : [
+            shortDescription?.trim() ||
+              "Nắm vững kiến thức cốt lõi và thực hành theo từng chương.",
+            `Trình độ phù hợp: ${level || "Mọi trình độ"}.`,
+          ],
+    requirements: customRequirements,
+    targetAudiences: customAudiences,
+    curriculum,
+    hasCertificate: true,
+    downloadableResources: 4,
+    practiceTests: 1,
+  };
+}
+
+export function mapDeletedSnapshotToCourse(
+  snapshot: ServerCourseSnapshot,
+  thumbnailDataUrl = "",
+): Course {
+  const mappedCategory =
+    CATEGORY_MAP[snapshot.category || ""] ??
+    (snapshot.category && CATEGORY_COVER[snapshot.category]
+      ? snapshot.category
+      : "Lập trình");
+  const cover = CATEGORY_COVER[mappedCategory] ?? CATEGORY_COVER["Lập trình"];
+  const priceAmount = Number(snapshot.priceAmount) || 0;
+  const oldPriceAmount = Number(snapshot.oldPriceAmount) || 0;
+  const usableImage = isUsableRemoteImage(thumbnailDataUrl);
+
+  return {
+    id: snapshot.id,
+    ownerId: snapshot.ownerId,
+    ownerEmail: snapshot.ownerEmail,
+    titleKey: "courseWeb",
+    customTitle: snapshot.title,
+    customCategory: snapshot.customCategory || mappedCategory,
+    hasCustomThumbnail: Boolean(usableImage),
+    instructor: snapshot.instructor || "Giảng viên Udemy",
+    category: mappedCategory,
+    rating: "0.0",
+    reviews: "0",
+    students: "1.200",
+    studentCount: 1200,
+    price:
+      priceAmount <= 0
+        ? "Miễn phí"
+        : `${priceAmount.toLocaleString("vi-VN")}đ`,
+    priceAmount,
+    oldPrice:
+      oldPriceAmount > priceAmount
+        ? `${oldPriceAmount.toLocaleString("vi-VN")}đ`
+        : "",
+    badge: snapshot.badge || "Đã ngừng bán",
+    theme: cover.theme,
+    image: usableImage || cover.image,
+    mark: cover.mark,
+  };
+}
+
+export function mapDeletedSnapshotToCatalog(params: {
+  snapshot: ServerCourseSnapshot;
+  sections: BackendSection[];
+  lessonsBySection: Map<number, BackendLesson[]>;
+  thumbnailDataUrl?: string;
+  extraOverride?: CourseExtraDetails | null;
+}): { course: Course; details: CourseDetails } {
+  const { snapshot, sections, lessonsBySection, thumbnailDataUrl, extraOverride } =
+    params;
+  const course = mapDeletedSnapshotToCourse(snapshot, thumbnailDataUrl);
+  const details = buildCourseDetailsFromCurriculum({
+    courseId: snapshot.id,
+    sections,
+    lessonsBySection,
+    description: snapshot.description,
+    level: snapshot.level,
+    extraOverride,
+  });
+  return { course, details };
+}
+
 export function mapBackendDetailToCatalog(
   detail: BackendCourseDetail,
   categories: BackendCategory[] = [],
@@ -641,88 +907,15 @@ export function mapBackendDetailToCatalog(
     mark: cover.mark,
   };
 
-  let curriculum: CurriculumSection[] = sections.map((sec) => {
-    const rawLessons = lessonsBySection.get(sec.maChuongHoc) ?? [];
-    const lessonItems: CurriculumLesson[] = rawLessons.map((lesson) => ({
-      id: String(lesson.maBaiHoc),
-      vodLessonId: lesson.loaiBaiHoc === "Video" ? lesson.maBaiHoc : undefined,
-      videoStatus: lesson.trangThaiVideo ?? undefined,
-      title: lesson.tenBaiHoc,
-      duration: formatDurationSeconds(lesson.thoiLuongGiay),
-      type: lesson.loaiBaiHoc === "VanBan" ? "article" : "video",
-      isPreview: Boolean(lesson.laBaiHocXemThu),
-      videoUrl:
-        lesson.duongDanHLS || lesson.trangThaiVideo === "READY"
-          ? `/vod/lessons/${lesson.maBaiHoc}/hls/master.m3u8`
-          : lesson.duongDanNoiDung ?? "",
-    }));
-
-    return {
-      title: sec.tenChuong,
-      lessons: lessonItems.map((l) => l.title),
-      lessonItems,
-    };
+  const details = buildCourseDetailsFromCurriculum({
+    courseId: detail.maKhoaHoc,
+    sections,
+    lessonsBySection,
+    description: detail.moTaChiTiet,
+    shortDescription: detail.moTaNgan,
+    level: detail.trinhDo,
+    extraOverride,
   });
-
-  if (curriculum.length === 0) {
-    const fallbackStatic = staticCourseDetails[detail.maKhoaHoc];
-    if (fallbackStatic?.curriculum?.length) {
-      curriculum = fallbackStatic.curriculum;
-    } else {
-      curriculum = [
-        {
-          title: "Chương 1: Tổng quan & Giới thiệu khóa học",
-          lessons: ["Giới thiệu nội dung và mục tiêu khóa học"],
-          lessonItems: [
-            {
-              id: `preview-${detail.maKhoaHoc}-1`,
-              vodLessonId: detail.maKhoaHoc,
-              title: "Giới thiệu nội dung và mục tiêu khóa học",
-              duration: "05:00",
-              type: "video",
-              isPreview: true,
-              videoUrl: `/vod/lessons/${detail.maKhoaHoc}/hls/master.m3u8`,
-            },
-          ],
-        },
-      ];
-    }
-  }
-
-  const localExtra = getCourseExtraDetails(detail.maKhoaHoc);
-  const customOutcomes =
-    localExtra?.learningOutcomes && localExtra.learningOutcomes.length > 0
-      ? localExtra.learningOutcomes
-      : extraOverride?.learningOutcomes ?? [];
-  const customRequirements =
-    localExtra?.requirements && localExtra.requirements.length > 0
-      ? localExtra.requirements
-      : extraOverride?.requirements ?? [];
-  const customAudiences =
-    localExtra?.targetAudiences && localExtra.targetAudiences.length > 0
-      ? localExtra.targetAudiences
-      : extraOverride?.targetAudiences ?? [];
-
-  const details: CourseDetails = {
-    description:
-      detail.moTaChiTiet?.trim() ||
-      detail.moTaNgan?.trim() ||
-      "Khóa học thực hành chi tiết từng bước từ giảng viên.",
-    outcomes:
-      customOutcomes.length > 0
-        ? customOutcomes
-        : [
-            detail.moTaNgan?.trim() ||
-              "Nắm vững kiến thức cốt lõi và thực hành theo từng chương.",
-            `Trình độ phù hợp: ${detail.trinhDo || "Mọi trình độ"}.`,
-          ],
-    requirements: customRequirements,
-    targetAudiences: customAudiences,
-    curriculum,
-    hasCertificate: true,
-    downloadableResources: 4,
-    practiceTests: 1,
-  };
 
   return { course, details };
 }
@@ -900,14 +1093,19 @@ export function useStoredInstructorCourses(): StoredInstructorCourse[] {
   }, [rawCourses]);
 }
 
-export function useCatalogCourses(): Course[] {
+export function useCatalogCourses(options?: {
+  includeDeleted?: boolean;
+}): Course[] {
+  const includeDeleted = Boolean(options?.includeDeleted);
   const stored = useStoredInstructorCourses();
   const [resolvedThumbnails, setResolvedThumbnails] = useState<
     Record<string, string>
   >({});
-  const [serverThumbnails, setServerThumbnails] = useState<
-    Record<string, string>
-  >({});
+  const [serverCatalogMeta, setServerCatalogMeta] = useState<{
+    thumbnails: Record<string, string>;
+    deletedIds: string[];
+    deletedCourses: Record<string, ServerDeletedCourseEntry>;
+  }>({ thumbnails: {}, deletedIds: [], deletedCourses: {} });
   const [backendRawCourses, setBackendRawCourses] = useState<
     BackendCourseListItem[]
   >([]);
@@ -920,15 +1118,20 @@ export function useCatalogCourses(): Course[] {
     const onInstructorCoursesChange = () => {
       setRefreshNonce((prev) => prev + 1);
     };
+    const onFocus = () => {
+      setRefreshNonce((prev) => prev + 1);
+    };
     window.addEventListener(
       INSTRUCTOR_COURSES_EVENT,
       onInstructorCoursesChange,
     );
+    window.addEventListener("focus", onFocus);
     return () => {
       window.removeEventListener(
         INSTRUCTOR_COURSES_EVENT,
         onInstructorCoursesChange,
       );
+      window.removeEventListener("focus", onFocus);
     };
   }, []);
 
@@ -982,10 +1185,10 @@ export function useCatalogCourses(): Course[] {
 
   useEffect(() => {
     let cancelled = false;
-    fetchServerThumbnails()
-      .then((thumbs) => {
+    fetchServerCatalogMeta()
+      .then((meta) => {
         if (!cancelled) {
-          setServerThumbnails(thumbs);
+          setServerCatalogMeta(meta);
         }
       })
       .catch(() => {});
@@ -1053,9 +1256,13 @@ export function useCatalogCourses(): Course[] {
 
   return useMemo(() => {
     const mergedThumbnails = {
-      ...serverThumbnails,
+      ...serverCatalogMeta.thumbnails,
       ...resolvedThumbnails,
     };
+    const deletedSet = new Set<string>([
+      ...serverCatalogMeta.deletedIds,
+      ...getLocalDeletedCourseIds(),
+    ]);
     const backendCourses = backendRawCourses.map((item) => {
       const course = mapBackendListItemToCourse(item, mergedThumbnails);
       const stats = backendReviewStats.get(item.id);
@@ -1081,12 +1288,32 @@ export function useCatalogCourses(): Course[] {
       mergedById.set(course.id, course);
     }
 
-    return Array.from(mergedById.values());
+    if (includeDeleted) {
+      Object.entries(serverCatalogMeta.deletedCourses).forEach(([idStr, entry]) => {
+        if (!mergedById.has(entry.snapshot.id)) {
+          mergedById.set(
+            entry.snapshot.id,
+            mapDeletedSnapshotToCourse(
+              entry.snapshot,
+              entry.thumbnailDataUrl ||
+                mergedThumbnails[`media:thumbnail:${idStr}`] ||
+                "",
+            ),
+          );
+        }
+      });
+      return Array.from(mergedById.values());
+    }
+
+    return Array.from(mergedById.values()).filter(
+      (course) => !deletedSet.has(String(course.id)),
+    );
   }, [
     backendRawCourses,
     backendReviewStats,
+    includeDeleted,
     resolvedThumbnails,
-    serverThumbnails,
+    serverCatalogMeta,
     stored,
   ]);
 }
@@ -1234,6 +1461,7 @@ export function useResolvedCourse(courseId: string): {
   ready: boolean;
 } {
   const auth = useAuthSession();
+  const { store: studentStore } = useStudentStore();
   const local = useLocalCatalogCourse(courseId);
   const [backendResult, setBackendResult] = useState<{
     courseId: string;
@@ -1245,6 +1473,9 @@ export function useResolvedCourse(courseId: string): {
     instructorNameFallback: string;
     serverExtraDetails: CourseExtraDetails | null;
     serverThumbnailUrl: string;
+    isDeleted: boolean;
+    backendPurchased: boolean;
+    serverSnapshot: ServerCourseSnapshot | null;
   }>({
     courseId: "",
     ready: false,
@@ -1255,6 +1486,9 @@ export function useResolvedCourse(courseId: string): {
     instructorNameFallback: "",
     serverExtraDetails: null,
     serverThumbnailUrl: "",
+    isDeleted: false,
+    backendPurchased: false,
+    serverSnapshot: null,
   });
   const [backendThumbState, setBackendThumbState] = useState<{
     courseId: string;
@@ -1312,7 +1546,12 @@ export function useResolvedCourse(courseId: string): {
 
   useEffect(() => {
     const numericId = Number(courseId);
-    if (!courseId || !Number.isSafeInteger(numericId) || numericId <= 0) {
+    if (
+      !courseId ||
+      !Number.isSafeInteger(numericId) ||
+      numericId <= 0 ||
+      auth.status === "loading"
+    ) {
       return;
     }
 
@@ -1320,7 +1559,25 @@ export function useResolvedCourse(courseId: string): {
 
     const load = async () => {
       try {
-        const categories = await getCategories().catch(() => []);
+        const [categories, serverMeta, ordersRes] = await Promise.all([
+          getCategories().catch(() => []),
+          fetchServerCourseMeta(numericId),
+          canFetchCurriculum
+            ? getMyOrdersApi(1, 100, "DaThanhToan").catch(() => ({
+                items: [],
+              }))
+            : Promise.resolve({ items: [] }),
+        ]);
+
+        const backendPurchased = ordersRes.items.some(
+          (order) =>
+            order.trangThai === "DaThanhToan" &&
+            order.chiTietDonHang?.some((item) => item.maKhoaHoc === numericId),
+        );
+        const isDeleted = Boolean(
+          serverMeta?.isDeleted || isCourseMarkedDeletedLocally(numericId),
+        );
+
         let detail: BackendCourseDetail | null = null;
         try {
           detail = await getCourseById(numericId);
@@ -1332,33 +1589,19 @@ export function useResolvedCourse(courseId: string): {
           }
         }
         if (cancelled) return;
-        if (!detail) {
-          setBackendResult({
-            courseId,
-            ready: true,
-            detail: null,
-            categories: [],
-            sections: [],
-            lessonsBySection: new Map(),
-            instructorNameFallback: "",
-            serverExtraDetails: null,
-            serverThumbnailUrl: "",
-          });
-          return;
-        }
 
         let sections: BackendSection[] = [];
         const lessonsBySection = new Map<number, BackendLesson[]>();
         let loadedFromBackend = false;
 
-        if (canFetchCurriculum) {
+        if (detail && canFetchCurriculum) {
           try {
             sections = await getCourseSections(numericId);
             await Promise.all(
               sections.map(async (sec) => {
-                const secLessons = await getSectionLessons(sec.maChuongHoc).catch(
-                  () => [],
-                );
+                const secLessons = await getSectionLessons(
+                  sec.maChuongHoc,
+                ).catch(() => []);
                 lessonsBySection.set(sec.maChuongHoc, secLessons);
               }),
             );
@@ -1381,7 +1624,6 @@ export function useResolvedCourse(courseId: string): {
           }
         }
 
-        const serverMeta = await fetchServerCourseMeta(numericId);
         if (sections.length === 0 && serverMeta && serverMeta.sections.length > 0) {
           sections = serverMeta.sections;
           serverMeta.lessonsBySection.forEach((list, secId) => {
@@ -1389,11 +1631,11 @@ export function useResolvedCourse(courseId: string): {
           });
         }
 
-        if (sections.length > 0) {
+        if (detail && sections.length > 0 && !isDeleted) {
           const localExtra = getCourseExtraDetails(numericId);
-          const localThumbBlob = await getMediaBlob(`media:thumbnail:${numericId}`).catch(
-            () => null,
-          );
+          const localThumbBlob = await getMediaBlob(
+            `media:thumbnail:${numericId}`,
+          ).catch(() => null);
           const compactThumb = localThumbBlob
             ? await blobToCompactDataUrl(localThumbBlob)
             : "";
@@ -1413,8 +1655,8 @@ export function useResolvedCourse(courseId: string): {
         }
 
         if (cancelled) return;
-        let instructorNameFallback = detail.giangVien?.hoTen ?? "";
-        if (!instructorNameFallback) {
+        let instructorNameFallback = detail?.giangVien?.hoTen ?? "";
+        if (detail && !instructorNameFallback) {
           const publicList = await getPublicCourses(1, 50).catch(() => null);
           const matchedPublic = publicList?.items.find(
             (item) =>
@@ -1437,6 +1679,9 @@ export function useResolvedCourse(courseId: string): {
           instructorNameFallback,
           serverExtraDetails: serverMeta?.extraDetails ?? null,
           serverThumbnailUrl: serverMeta?.thumbnailDataUrl ?? "",
+          isDeleted,
+          backendPurchased,
+          serverSnapshot: serverMeta?.courseSnapshot ?? null,
         });
       } catch {
         if (cancelled) return;
@@ -1450,6 +1695,9 @@ export function useResolvedCourse(courseId: string): {
           instructorNameFallback: "",
           serverExtraDetails: null,
           serverThumbnailUrl: "",
+          isDeleted: isCourseMarkedDeletedLocally(numericId),
+          backendPurchased: false,
+          serverSnapshot: null,
         });
       }
     };
@@ -1459,7 +1707,7 @@ export function useResolvedCourse(courseId: string): {
     return () => {
       cancelled = true;
     };
-  }, [canFetchCurriculum, courseId]);
+  }, [auth.status, canFetchCurriculum, courseId]);
 
   const numericId = Number(courseId);
   const staticCourse = Number.isSafeInteger(numericId)
@@ -1512,6 +1760,49 @@ export function useResolvedCourse(courseId: string): {
     };
   }, [backendResolvedMedia, backendResult, courseId]);
 
+  const mappedSnapshot = useMemo(() => {
+    if (backendResult.courseId !== courseId || !backendResult.serverSnapshot) {
+      return null;
+    }
+    return mapDeletedSnapshotToCatalog({
+      snapshot: backendResult.serverSnapshot,
+      sections: backendResult.sections,
+      lessonsBySection: backendResult.lessonsBySection,
+      thumbnailDataUrl:
+        backendResolvedMedia[`media:thumbnail:${courseId}`] ||
+        backendResult.serverThumbnailUrl,
+      extraOverride: backendResult.serverExtraDetails,
+    });
+  }, [backendResolvedMedia, backendResult, courseId]);
+
+  const isNumericCandidate =
+    Boolean(courseId) && Number.isSafeInteger(numericId) && numericId > 0;
+  const localPurchased =
+    isNumericCandidate &&
+    getCoursePurchaseStatus(studentStore, numericId) === "approved";
+  const hasPurchased = localPurchased || backendResult.backendPurchased;
+  const isDeleted =
+    (backendResult.courseId === courseId && backendResult.isDeleted) ||
+    isCourseMarkedDeletedLocally(courseId);
+
+  if (isNumericCandidate && backendResult.courseId !== courseId) {
+    return {
+      course: null,
+      details: null,
+      resolvedMedia: backendResolvedMedia,
+      ready: false,
+    };
+  }
+
+  if (isDeleted && !hasPurchased) {
+    return {
+      course: null,
+      details: null,
+      resolvedMedia: {},
+      ready: true,
+    };
+  }
+
   if (local.course && local.details) {
     return {
       course: local.course,
@@ -1521,22 +1812,19 @@ export function useResolvedCourse(courseId: string): {
     };
   }
 
-  const isNumericCandidate =
-    Boolean(courseId) && Number.isSafeInteger(numericId) && numericId > 0;
-
-  if (isNumericCandidate && backendResult.courseId !== courseId) {
-    return {
-      course: staticCourse,
-      details: staticDetails,
-      resolvedMedia: backendResolvedMedia,
-      ready: Boolean(staticCourse && staticDetails),
-    };
-  }
-
   if (mappedBackend) {
     return {
       course: mappedBackend.course,
       details: mappedBackend.details,
+      resolvedMedia: backendResolvedMedia,
+      ready: true,
+    };
+  }
+
+  if (mappedSnapshot && hasPurchased) {
+    return {
+      course: mappedSnapshot.course,
+      details: mappedSnapshot.details,
       resolvedMedia: backendResolvedMedia,
       ready: true,
     };
@@ -1557,4 +1845,262 @@ export function useResolvedCourse(courseId: string): {
     resolvedMedia: local.resolvedMedia,
     ready: local.ready && (!isNumericCandidate || backendResult.ready),
   };
+}
+
+export async function archiveAndDeleteCourse(params: {
+  courseId: string | number;
+  source: "backend" | "local";
+  fallbackMeta?: {
+    ownerId?: number;
+    ownerEmail?: string;
+    title?: string;
+    category?: string;
+    instructor?: string;
+    priceAmount?: number;
+  };
+}): Promise<{ softDeletedOnly: boolean }> {
+  const idStr = String(params.courseId).trim();
+  const numericId = Number(idStr);
+  let sections: BackendSection[] = [];
+  const lessonsBySection = new Map<number, BackendLesson[]>();
+  let extraDetails: CourseExtraDetails | undefined =
+    getCourseExtraDetails(idStr) ?? undefined;
+  let compactThumb = "";
+  let courseSnapshot: ServerCourseSnapshot | undefined;
+
+  if (params.source === "backend") {
+    const [detailResult, categories] = await Promise.all([
+      getCourseById(idStr).catch(async () => {
+        const mine = await getMyCourses().catch(() => []);
+        return mine.find((item) => String(item.maKhoaHoc) === idStr) ?? null;
+      }),
+      getCategories().catch(() => []),
+    ]);
+
+    try {
+      sections = await getCourseSections(numericId);
+      await Promise.all(
+        sections.map(async (sec) => {
+          const secLessons = await getSectionLessons(sec.maChuongHoc).catch(
+            () => [],
+          );
+          lessonsBySection.set(sec.maChuongHoc, secLessons);
+        }),
+      );
+    } catch {
+      sections = [];
+    }
+
+    if (sections.length === 0) {
+      const cached = getCourseCurriculumCache(idStr);
+      if (cached) {
+        sections = cached.sections;
+        cached.lessonsBySection.forEach((list, secId) => {
+          lessonsBySection.set(secId, list);
+        });
+      }
+    }
+
+    const existingBlob = await getMediaBlob(`media:thumbnail:${idStr}`).catch(
+      () => null,
+    );
+    if (existingBlob) {
+      compactThumb = await blobToCompactDataUrl(existingBlob);
+    }
+
+    if (detailResult) {
+      const matchedCat =
+        detailResult.danhMuc?.tenDanhMuc ??
+        categories.find((c) => c.maDanhMuc === detailResult.maDanhMuc)
+          ?.tenDanhMuc ??
+        params.fallbackMeta?.category ??
+        inferCategoryFromSlugOrTitle(
+          detailResult.duongDan || "",
+          detailResult.tenKhoaHoc || "",
+        );
+      const originalPrice = Number(detailResult.giaGoc) || 0;
+      const salePrice =
+        detailResult.giaKhuyenMai !== null &&
+        detailResult.giaKhuyenMai !== undefined
+          ? Number(detailResult.giaKhuyenMai) || 0
+          : originalPrice;
+      courseSnapshot = {
+        id: detailResult.maKhoaHoc,
+        ownerId: detailResult.maGiangVien,
+        ownerEmail:
+          detailResult.giangVien?.email ?? params.fallbackMeta?.ownerEmail,
+        title: detailResult.tenKhoaHoc,
+        category: CATEGORY_MAP[matchedCat] ?? "Lập trình",
+        customCategory: matchedCat,
+        instructor:
+          detailResult.giangVien?.hoTen ||
+          params.fallbackMeta?.instructor ||
+          "Giảng viên Udemy",
+        priceAmount: salePrice,
+        oldPriceAmount: originalPrice > salePrice ? originalPrice : undefined,
+        description:
+          detailResult.moTaChiTiet?.trim() ||
+          detailResult.moTaNgan?.trim() ||
+          undefined,
+        badge: "Đã ngừng bán",
+        level: detailResult.trinhDo ?? undefined,
+      };
+    }
+  } else if (typeof window !== "undefined") {
+    try {
+      const raw = window.localStorage.getItem(INSTRUCTOR_COURSES_KEY);
+      const parsed: unknown = raw ? JSON.parse(raw) : [];
+      const matched = Array.isArray(parsed)
+        ? (parsed.find(
+            (item) =>
+              item &&
+              typeof item === "object" &&
+              "id" in item &&
+              String((item as StoredInstructorCourse).id) === idStr,
+          ) as StoredInstructorCourse | undefined)
+        : undefined;
+      if (matched) {
+        const localSections = Array.isArray(matched.sections)
+          ? matched.sections
+          : [];
+        sections = localSections.map((sec, sIdx) => {
+          const secId = sIdx + 1;
+          const lectures = Array.isArray(sec.lectures) ? sec.lectures : [];
+          const mappedLessons: BackendLesson[] = lectures.map((lec, lIdx) => ({
+            maBaiHoc: secId * 1000 + lIdx + 1,
+            maChuongHoc: secId,
+            tenBaiHoc: (lec.title || "").trim() || `Bài giảng ${lIdx + 1}`,
+            loaiBaiHoc: lec.type === "article" ? "VanBan" : "Video",
+            duongDanNoiDung: lec.videoUrl || lec.videoPreviewUrl || null,
+            noiDungVanBan: null,
+            thoiLuongGiay: 300,
+            laBaiHocXemThu: Boolean(lec.isPreview),
+            batBuocHoanThanh: true,
+            thuTu: lIdx + 1,
+            trangThaiVideo: lec.videoStatus ?? null,
+          }));
+          lessonsBySection.set(secId, mappedLessons);
+          return {
+            maChuongHoc: secId,
+            maKhoaHoc: Number.isSafeInteger(numericId) ? numericId : 0,
+            tenChuong: (sec.title || "").trim() || `Chương ${sIdx + 1}`,
+            thuTu: sIdx + 1,
+          };
+        });
+        extraDetails = {
+          learningOutcomes: normalizeExtraList(matched.learningOutcomes),
+          requirements: normalizeExtraList(matched.requirements),
+          targetAudiences: normalizeExtraList(matched.targetAudiences),
+        };
+        if (
+          typeof matched.thumbnailUrl === "string" &&
+          matched.thumbnailUrl.startsWith("media:")
+        ) {
+          const blob = await getMediaBlob(matched.thumbnailUrl).catch(() => null);
+          if (blob) {
+            compactThumb = await blobToCompactDataUrl(blob);
+          }
+        }
+        courseSnapshot = {
+          id: Number.isSafeInteger(numericId) ? numericId : 100000,
+          ownerId: matched.ownerId ?? params.fallbackMeta?.ownerId,
+          ownerEmail: matched.ownerEmail ?? params.fallbackMeta?.ownerEmail,
+          title: matched.title || params.fallbackMeta?.title || "Khóa học",
+          category:
+            CATEGORY_MAP[matched.category || ""] ??
+            params.fallbackMeta?.category ??
+            "Lập trình",
+          customCategory: matched.category,
+          instructor:
+            matched.instructor ||
+            params.fallbackMeta?.instructor ||
+            "Giảng viên Udemy",
+          priceAmount:
+            Number(matched.price ?? params.fallbackMeta?.priceAmount) || 0,
+          oldPriceAmount:
+            matched.originalPrice !== undefined
+              ? Number(matched.originalPrice)
+              : undefined,
+          description: matched.description || matched.subtitle || undefined,
+          badge: "Đã ngừng bán",
+          level: matched.level,
+        };
+      }
+    } catch {
+      // Bỏ qua lỗi đọc snapshot localStorage
+    }
+  }
+
+  if (!courseSnapshot && params.fallbackMeta) {
+    courseSnapshot = {
+      id: Number.isSafeInteger(numericId) ? numericId : 0,
+      ownerId: params.fallbackMeta.ownerId,
+      ownerEmail: params.fallbackMeta.ownerEmail,
+      title: params.fallbackMeta.title || `Khóa học #${idStr}`,
+      category:
+        CATEGORY_MAP[params.fallbackMeta.category || ""] ??
+        params.fallbackMeta.category ??
+        "Lập trình",
+      customCategory: params.fallbackMeta.category,
+      instructor: params.fallbackMeta.instructor || "Giảng viên Udemy",
+      priceAmount: params.fallbackMeta.priceAmount ?? 0,
+      badge: "Đã ngừng bán",
+    };
+  }
+
+  let softDeletedOnly = false;
+  if (params.source === "backend") {
+    try {
+      await deleteCourseApi(idStr);
+    } catch (err) {
+      if (
+        err instanceof ApiRequestError &&
+        (err.status === 401 || err.status === 403)
+      ) {
+        throw err;
+      }
+      softDeletedOnly = true;
+    }
+  }
+
+  await syncCourseMetaToServer(idStr, {
+    sections: sections.length > 0 ? sections : undefined,
+    lessonsBySection: lessonsBySection.size > 0 ? lessonsBySection : undefined,
+    extraDetails,
+    thumbnailDataUrl: compactThumb || undefined,
+    courseSnapshot,
+    isDeleted: true,
+    deletedAt: new Date().toISOString(),
+  });
+
+  markCourseDeletedLocally(idStr);
+
+  if (typeof window !== "undefined") {
+    try {
+      const raw = window.localStorage.getItem(INSTRUCTOR_COURSES_KEY);
+      if (raw) {
+        const parsed: unknown = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          const next = parsed.filter(
+            (item) =>
+              !(
+                item &&
+                typeof item === "object" &&
+                "id" in item &&
+                String((item as { id?: unknown }).id) === idStr
+              ),
+          );
+          window.localStorage.setItem(
+            INSTRUCTOR_COURSES_KEY,
+            JSON.stringify(next),
+          );
+        }
+      }
+    } catch {
+      // Bỏ qua lỗi xóa localStorage
+    }
+    window.dispatchEvent(new Event(INSTRUCTOR_COURSES_EVENT));
+  }
+
+  return { softDeletedOnly };
 }

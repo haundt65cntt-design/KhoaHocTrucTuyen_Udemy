@@ -3,6 +3,7 @@ import {
   getCourseMetaEntry,
   mergeCourseMetaEntry,
   type ServerCourseExtraDetails,
+  type ServerCourseSnapshot,
 } from "../../../../lib/course-meta-store";
 
 export const dynamic = "force-dynamic";
@@ -62,6 +63,16 @@ export async function POST(
         ? record.thumbnailDataUrl
         : undefined,
     clearThumbnail: record.clearThumbnail === true,
+    isDeleted:
+      typeof record.isDeleted === "boolean" ? record.isDeleted : undefined,
+    deletedAt:
+      typeof record.deletedAt === "string" ? record.deletedAt : undefined,
+    courseSnapshot:
+      record.courseSnapshot &&
+      typeof record.courseSnapshot === "object" &&
+      !Array.isArray(record.courseSnapshot)
+        ? (record.courseSnapshot as ServerCourseSnapshot)
+        : undefined,
   });
 
   return Response.json(saved, {

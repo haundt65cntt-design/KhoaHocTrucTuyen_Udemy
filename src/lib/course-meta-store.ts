@@ -8,11 +8,29 @@ export type ServerCourseExtraDetails = {
   targetAudiences?: string[];
 };
 
+export type ServerCourseSnapshot = {
+  id: number;
+  ownerId?: number;
+  ownerEmail?: string;
+  title: string;
+  category?: string;
+  customCategory?: string;
+  instructor?: string;
+  priceAmount?: number;
+  oldPriceAmount?: number;
+  description?: string;
+  badge?: string;
+  level?: string;
+};
+
 export type ServerCourseMetaEntry = {
   sections?: unknown[];
   lessonsBySection?: Record<string, unknown[]>;
   extraDetails?: ServerCourseExtraDetails;
   thumbnailDataUrl?: string;
+  isDeleted?: boolean;
+  deletedAt?: string;
+  courseSnapshot?: ServerCourseSnapshot;
   updatedAt?: string;
 };
 
@@ -90,6 +108,24 @@ export async function mergeCourseMetaEntry(
       patch.thumbnailDataUrl.length < 2_000_000
     ) {
       next.thumbnailDataUrl = patch.thumbnailDataUrl;
+    }
+    if (typeof patch.isDeleted === "boolean") {
+      next.isDeleted = patch.isDeleted;
+      if (patch.isDeleted) {
+        next.deletedAt = patch.deletedAt || prev.deletedAt || new Date().toISOString();
+      } else {
+        delete next.deletedAt;
+      }
+    }
+    if (
+      patch.courseSnapshot &&
+      typeof patch.courseSnapshot === "object" &&
+      !Array.isArray(patch.courseSnapshot)
+    ) {
+      next.courseSnapshot = {
+        ...prev.courseSnapshot,
+        ...patch.courseSnapshot,
+      };
     }
 
     store[courseId] = next;
