@@ -3,7 +3,6 @@
 import { type FormEvent, useEffect, useState } from "react";
 import CheckCircleOutlineRoundedIcon from "@mui/icons-material/CheckCircleOutlineRounded";
 import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
-import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import PlayCircleFilledWhiteOutlinedIcon from "@mui/icons-material/PlayCircleFilledWhiteOutlined";
 import StarRoundedIcon from "@mui/icons-material/StarRounded";
 import ThumbDownOffAltRoundedIcon from "@mui/icons-material/ThumbDownOffAltRounded";
@@ -589,10 +588,16 @@ export default function CourseDetail({
                                         </span>
                                       )
                                     ) : (
-                                      <span className={styles.lockedVideoHint}>
-                                        <LockOutlinedIcon aria-hidden="true" />
-                                        <span>Mua khóa học để xem</span>
-                                      </span>
+                                      <button
+                                        className={`${styles.previewButton} ${styles.previewButtonLocked}`}
+                                        type="button"
+                                        disabled
+                                        aria-disabled="true"
+                                        title="Mua khóa học để xem video này"
+                                      >
+                                        <PlayCircleFilledWhiteOutlinedIcon aria-hidden="true" />
+                                        <span>Xem video</span>
+                                      </button>
                                     ))}
                                   {lesson.duration && (
                                     <span className={styles.lessonDuration}>

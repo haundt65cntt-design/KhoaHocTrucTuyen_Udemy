@@ -42,7 +42,7 @@ import {
   Visibility as VisibilityIcon,
 } from "@mui/icons-material";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import HlsVideoPlayer from "../../../../../components/hls-video-player";
 import InstructorLocalCourseEditForm from "../../../../../components/instructor-local-course-edit-form";
 import { slugifyVietnamese } from "../../../../../lib/admin-store";
@@ -53,9 +53,15 @@ import {
 } from "../../../../../lib/media-store";
 import { useAuthSession } from "../../../../../lib/use-auth-session";
 import {
+  archiveAndDeleteCourse,
+  blobToCompactDataUrl,
+  fetchServerCourseMeta,
   getCourseExtraDetails,
   INSTRUCTOR_COURSES_EVENT,
+  isCourseMarkedDeletedLocally,
+  saveCourseCurriculumCache,
   saveCourseExtraDetails,
+  syncCourseMetaToServer,
   useStoredInstructorCourses,
 } from "../../../../../lib/use-catalog-courses";
 import {
@@ -124,9 +130,11 @@ function getCourseStatusLabel(status: string): string {
 
 export default function EditInstructorCoursePage() {
   const params = useParams<{ id: string }>();
+  const router = useRouter();
   const courseId = String(params?.id ?? "");
   const auth = useAuthSession();
   const storedCourses = useStoredInstructorCourses();
+  const [isDeletingCourse, setIsDeletingCourse] = useState(false);
 
   const localCourse = storedCourses.find(
     (item) => String(item.id) === courseId,
@@ -241,11 +249,18 @@ export default function EditInstructorCoursePage() {
     setIsLoading(true);
     setLoadError("");
     try {
-      const [cats, courseDetail, rawSections] = await Promise.all([
+      const [serverMeta, cats, courseDetail, rawSections] = await Promise.all([
+        fetchServerCourseMeta(courseId),
         getCategories().catch(() => []),
         getCourseById(courseId),
         getCourseSections(courseId),
       ]);
+
+      if (serverMeta?.isDeleted || isCourseMarkedDeletedLocally(courseId)) {
+        setCourse(null);
+        setLoadError("Khóa học này đã bị xóa.");
+        return;
+      }
 
       if (
         typeof courseDetail.maGiangVien !== "number" ||
@@ -298,6 +313,23 @@ export default function EditInstructorCoursePage() {
           ? extraDetails.targetAudiences
           : [""],
       );
+
+      const lessonsMapForSync = new Map<number, BackendLesson[]>();
+      sectionsWithLessons.forEach((sec) => {
+        lessonsMapForSync.set(sec.maChuongHoc, sec.lessons);
+      });
+      const existingThumbBlob = await getMediaBlob(
+        `media:thumbnail:${courseDetail.maKhoaHoc}`,
+      ).catch(() => null);
+      const compactExistingThumb = existingThumbBlob
+        ? await blobToCompactDataUrl(existingThumbBlob)
+        : "";
+      void syncCourseMetaToServer(courseDetail.maKhoaHoc, {
+        sections: sectionsWithLessons,
+        lessonsBySection: lessonsMapForSync,
+        extraDetails: extraDetails ?? undefined,
+        thumbnailDataUrl: compactExistingThumb || undefined,
+      });
 
       const sectionTitleMap: Record<number, string> = {};
       const lessonDraftMap: Record<
@@ -386,6 +418,17 @@ export default function EditInstructorCoursePage() {
   }, []);
 
   useEffect(() => {
+    if (!course || isLoading) {
+      return;
+    }
+    const lessonsMap = new Map<number, BackendLesson[]>();
+    sections.forEach((sec) => {
+      lessonsMap.set(sec.maChuongHoc, sec.lessons);
+    });
+    saveCourseCurriculumCache(course.maKhoaHoc, sections, lessonsMap);
+  }, [course, isLoading, sections]);
+
+  useEffect(() => {
     if (
       auth.status !== "signed-in" ||
       !auth.user ||
@@ -437,6 +480,41 @@ export default function EditInstructorCoursePage() {
       );
     } finally {
       setIsSubmittingCourse(false);
+    }
+  };
+
+  const handleDeleteCourse = async () => {
+    if (!course) return;
+    if (
+      !confirm(
+        `Bạn có chắc chắn muốn xóa khóa học "${course.tenKhoaHoc}" không?\n\nKhóa học sẽ không còn hiển thị trên trang chủ và với người chưa mua, nhưng học viên đã mua vẫn có thể tiếp tục học.`,
+      )
+    ) {
+      return;
+    }
+    setActionError("");
+    setIsDeletingCourse(true);
+    try {
+      await archiveAndDeleteCourse({
+        courseId: course.maKhoaHoc,
+        source: "backend",
+        fallbackMeta: {
+          ownerId: course.maGiangVien,
+          ownerEmail: auth.user?.email,
+          title: course.tenKhoaHoc,
+          instructor: auth.user?.name,
+          priceAmount:
+            course.giaKhuyenMai !== null && course.giaKhuyenMai !== undefined
+              ? Number(course.giaKhuyenMai) || 0
+              : Number(course.giaGoc) || 0,
+        },
+      });
+      router.push("/instructor/courses");
+    } catch (err) {
+      setActionError(
+        getFriendlyApiErrorMessage(err, "Không thể xóa khóa học."),
+      );
+      setIsDeletingCourse(false);
     }
   };
 
@@ -930,10 +1008,17 @@ export default function EditInstructorCoursePage() {
       const updatedCourse = await updateCourseApi(courseId, coursePayload);
       if (thumbnailFile) {
         await saveMedia(`media:thumbnail:${courseId}`, thumbnailFile);
+        const compactThumb = await blobToCompactDataUrl(thumbnailFile);
+        if (compactThumb) {
+          await syncCourseMetaToServer(courseId, {
+            thumbnailDataUrl: compactThumb,
+          });
+        }
         setThumbnailFile(null);
         setRemoveLocalThumbnail(false);
       } else if (removeLocalThumbnail) {
         await deleteMedia(`media:thumbnail:${courseId}`).catch(() => {});
+        await syncCourseMetaToServer(courseId, { clearThumbnail: true });
         setRemoveLocalThumbnail(false);
       }
 
@@ -1160,6 +1245,15 @@ export default function EditInstructorCoursePage() {
       }
 
       setSections(workingSections);
+      const syncedLessonsMap = new Map<number, BackendLesson[]>();
+      workingSections.forEach((sec) => {
+        syncedLessonsMap.set(sec.maChuongHoc, sec.lessons);
+      });
+      saveCourseCurriculumCache(courseId, workingSections, syncedLessonsMap);
+      await syncCourseMetaToServer(courseId, {
+        sections: workingSections,
+        lessonsBySection: syncedLessonsMap,
+      });
       setEditingLessonDrafts((prev) => {
         const next = { ...prev };
         workingSections.forEach((sec) => {
@@ -1486,6 +1580,16 @@ export default function EditInstructorCoursePage() {
               {isSubmittingCourse ? "Đang gửi..." : "Gửi duyệt khóa học"}
             </Button>
           )}
+          <Button
+            variant="outlined"
+            color="error"
+            startIcon={<DeleteIcon />}
+            disabled={isDeletingCourse || isSavingCourse}
+            onClick={() => void handleDeleteCourse()}
+            sx={{ textTransform: "none", fontWeight: 700 }}
+          >
+            {isDeletingCourse ? "Đang xóa..." : "Xóa khóa học"}
+          </Button>
         </Stack>
       </Stack>
 

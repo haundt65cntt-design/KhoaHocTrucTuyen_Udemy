@@ -413,15 +413,8 @@ input {
 }
 
 .account-welcome h2 {
-  margin: 0 0 4px;
+  margin: 0;
   font-size: 22px;
-}
-
-.account-welcome a {
-  color: #5022c3;
-  font-size: 14px;
-  font-weight: 700;
-  text-decoration: underline;
 }
 
 .login-button.MuiButton-root,
