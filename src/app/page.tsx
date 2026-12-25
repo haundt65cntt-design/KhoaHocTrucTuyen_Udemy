@@ -202,7 +202,6 @@ export default function Home() {
           </div>
           <div>
             <h2>Chào mừng trở lại, {currentUser.name}</h2>
-            <a href="#courses">Thêm nghề nghiệp và sở thích</a>
           </div>
         </section>
       )}
