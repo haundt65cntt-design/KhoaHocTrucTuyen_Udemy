@@ -34,6 +34,90 @@ import { getCourseReviewsApi } from "../services/reviews-api";
 export const INSTRUCTOR_COURSES_KEY = "instructor_created_courses";
 export const INSTRUCTOR_COURSES_EVENT = "instructor-courses-change";
 const COURSE_EXTRA_DETAILS_KEY = "course_extra_details";
+const COURSE_CURRICULUM_CACHE_KEY = "course_curriculum_cache";
+
+type CachedCurriculumEntry = {
+  sections: BackendSection[];
+  lessonsBySection: Record<string, BackendLesson[]>;
+};
+
+export function saveCourseCurriculumCache(
+  courseId: string | number,
+  sections: BackendSection[],
+  lessonsBySection: Map<number, BackendLesson[]> | Record<number, BackendLesson[]>,
+): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    const raw = window.localStorage.getItem(COURSE_CURRICULUM_CACHE_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : {};
+    const store =
+      parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? { ...(parsed as Record<string, CachedCurriculumEntry>) }
+        : {};
+    const lessonsRecord: Record<string, BackendLesson[]> = {};
+    if (lessonsBySection instanceof Map) {
+      lessonsBySection.forEach((list, secId) => {
+        lessonsRecord[String(secId)] = list;
+      });
+    } else {
+      Object.entries(lessonsBySection).forEach(([secId, list]) => {
+        lessonsRecord[String(secId)] = list;
+      });
+    }
+    const nextEntry: CachedCurriculumEntry = {
+      sections,
+      lessonsBySection: lessonsRecord,
+    };
+    const key = String(courseId);
+    if (JSON.stringify(store[key]) === JSON.stringify(nextEntry)) {
+      return;
+    }
+    store[key] = nextEntry;
+    window.localStorage.setItem(COURSE_CURRICULUM_CACHE_KEY, JSON.stringify(store));
+    void syncCourseMetaToServer(courseId, {
+      sections,
+      lessonsBySection: lessonsRecord,
+    });
+  } catch {
+    // Bỏ qua nếu không lưu được vào localStorage
+  }
+}
+
+export function getCourseCurriculumCache(courseId: string | number): {
+  sections: BackendSection[];
+  lessonsBySection: Map<number, BackendLesson[]>;
+} | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  try {
+    const raw = window.localStorage.getItem(COURSE_CURRICULUM_CACHE_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return null;
+    const entry = (parsed as Record<string, unknown>)[String(courseId)];
+    if (!entry || typeof entry !== "object") return null;
+    const rec = entry as Partial<CachedCurriculumEntry>;
+    const sections = Array.isArray(rec.sections) ? rec.sections : [];
+    const lessonsMap = new Map<number, BackendLesson[]>();
+    if (rec.lessonsBySection && typeof rec.lessonsBySection === "object") {
+      Object.entries(rec.lessonsBySection).forEach(([secId, list]) => {
+        const numId = Number(secId);
+        if (Number.isFinite(numId) && Array.isArray(list)) {
+          lessonsMap.set(numId, list);
+        }
+      });
+    }
+    if (sections.length === 0) {
+      return null;
+    }
+    return { sections, lessonsBySection: lessonsMap };
+  } catch {
+    return null;
+  }
+}
 
 export interface CourseExtraDetails {
   learningOutcomes?: string[];
@@ -87,15 +171,192 @@ export function saveCourseExtraDetails(
       parsed && typeof parsed === "object" && !Array.isArray(parsed)
         ? { ...(parsed as Record<string, CourseExtraDetails>) }
         : {};
-    store[String(courseId)] = {
+    const normalizedExtra: CourseExtraDetails = {
       learningOutcomes: normalizeExtraList(details.learningOutcomes),
       requirements: normalizeExtraList(details.requirements),
       targetAudiences: normalizeExtraList(details.targetAudiences),
     };
+    store[String(courseId)] = normalizedExtra;
     window.localStorage.setItem(COURSE_EXTRA_DETAILS_KEY, JSON.stringify(store));
+    void syncCourseMetaToServer(courseId, { extraDetails: normalizedExtra });
     window.dispatchEvent(new Event(INSTRUCTOR_COURSES_EVENT));
   } catch {
     // Bỏ qua nếu không lưu được vào localStorage
+  }
+}
+
+export async function blobToCompactDataUrl(blob: Blob): Promise<string> {
+  if (typeof window === "undefined") {
+    return "";
+  }
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("Image load failed"));
+      el.src = objectUrl;
+    });
+
+    const maxW = 720;
+    const maxH = 450;
+    const scale = Math.min(1, maxW / (img.width || maxW), maxH / (img.height || maxH));
+    const width = Math.max(1, Math.round((img.width || maxW) * scale));
+    const height = Math.max(1, Math.round((img.height || maxH) * scale));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      return "";
+    }
+    ctx.drawImage(img, 0, 0, width, height);
+    return canvas.toDataURL("image/jpeg", 0.8);
+  } catch {
+    if (blob.size <= 350 * 1024) {
+      return await new Promise<string>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () =>
+          resolve(typeof reader.result === "string" ? reader.result : "");
+        reader.onerror = () => resolve("");
+        reader.readAsDataURL(blob);
+      });
+    }
+    return "";
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+export async function syncCourseMetaToServer(
+  courseId: string | number,
+  payload: {
+    sections?: BackendSection[];
+    lessonsBySection?: Map<number, BackendLesson[]> | Record<string, BackendLesson[]>;
+    extraDetails?: CourseExtraDetails;
+    thumbnailDataUrl?: string;
+    clearThumbnail?: boolean;
+  },
+): Promise<void> {
+  if (typeof window === "undefined") {
+    return;
+  }
+  const idStr = String(courseId).trim();
+  if (!idStr) {
+    return;
+  }
+
+  let lessonsRecord: Record<string, BackendLesson[]> | undefined;
+  if (payload.lessonsBySection instanceof Map) {
+    lessonsRecord = {};
+    payload.lessonsBySection.forEach((list, secId) => {
+      lessonsRecord![String(secId)] = list;
+    });
+  } else if (payload.lessonsBySection) {
+    lessonsRecord = payload.lessonsBySection;
+  }
+
+  try {
+    await fetch(`/api/course-meta/${encodeURIComponent(idStr)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sections: payload.sections,
+        lessonsBySection: lessonsRecord,
+        extraDetails: payload.extraDetails,
+        thumbnailDataUrl: payload.thumbnailDataUrl,
+        clearThumbnail: payload.clearThumbnail,
+      }),
+    });
+  } catch {
+    // Bỏ qua nếu server cache tạm thời không phản hồi
+  }
+}
+
+export async function fetchServerCourseMeta(courseId: string | number): Promise<{
+  sections: BackendSection[];
+  lessonsBySection: Map<number, BackendLesson[]>;
+  extraDetails: CourseExtraDetails | null;
+  thumbnailDataUrl: string;
+} | null> {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  try {
+    const res = await fetch(
+      `/api/course-meta/${encodeURIComponent(String(courseId))}`,
+      { cache: "no-store" },
+    );
+    if (!res.ok) {
+      return null;
+    }
+    const data = (await res.json()) as {
+      sections?: unknown;
+      lessonsBySection?: unknown;
+      extraDetails?: unknown;
+      thumbnailDataUrl?: unknown;
+    };
+    const sections = Array.isArray(data.sections)
+      ? (data.sections as BackendSection[])
+      : [];
+    const lessonsMap = new Map<number, BackendLesson[]>();
+    if (
+      data.lessonsBySection &&
+      typeof data.lessonsBySection === "object" &&
+      !Array.isArray(data.lessonsBySection)
+    ) {
+      Object.entries(data.lessonsBySection as Record<string, unknown>).forEach(
+        ([secId, list]) => {
+          const numId = Number(secId);
+          if (Number.isFinite(numId) && Array.isArray(list)) {
+            lessonsMap.set(numId, list as BackendLesson[]);
+          }
+        },
+      );
+    }
+    const extraRaw =
+      data.extraDetails &&
+      typeof data.extraDetails === "object" &&
+      !Array.isArray(data.extraDetails)
+        ? (data.extraDetails as CourseExtraDetails)
+        : null;
+    const thumbnailDataUrl =
+      typeof data.thumbnailDataUrl === "string" ? data.thumbnailDataUrl : "";
+
+    return {
+      sections,
+      lessonsBySection: lessonsMap,
+      extraDetails: extraRaw,
+      thumbnailDataUrl,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchServerThumbnails(): Promise<Record<string, string>> {
+  if (typeof window === "undefined") {
+    return {};
+  }
+  try {
+    const res = await fetch("/api/course-meta", { cache: "no-store" });
+    if (!res.ok) {
+      return {};
+    }
+    const data = (await res.json()) as { thumbnails?: Record<string, unknown> };
+    if (!data.thumbnails || typeof data.thumbnails !== "object") {
+      return {};
+    }
+    const result: Record<string, string> = {};
+    Object.entries(data.thumbnails).forEach(([id, url]) => {
+      if (typeof url === "string" && url) {
+        result[`media:thumbnail:${id}`] = url;
+      }
+    });
+    return result;
+  } catch {
+    return {};
   }
 }
 
@@ -333,6 +594,7 @@ export function mapBackendDetailToCatalog(
   sections: BackendSection[] = [],
   lessonsBySection: Map<number, BackendLesson[]> = new Map(),
   resolvedMedia: Record<string, string> = {},
+  extraOverride: CourseExtraDetails | null = null,
 ): { course: Course; details: CourseDetails } {
   const matchedCat =
     detail.danhMuc?.tenDanhMuc ??
@@ -427,10 +689,19 @@ export function mapBackendDetailToCatalog(
     }
   }
 
-  const extraDetails = getCourseExtraDetails(detail.maKhoaHoc);
-  const customOutcomes = extraDetails?.learningOutcomes ?? [];
-  const customRequirements = extraDetails?.requirements ?? [];
-  const customAudiences = extraDetails?.targetAudiences ?? [];
+  const localExtra = getCourseExtraDetails(detail.maKhoaHoc);
+  const customOutcomes =
+    localExtra?.learningOutcomes && localExtra.learningOutcomes.length > 0
+      ? localExtra.learningOutcomes
+      : extraOverride?.learningOutcomes ?? [];
+  const customRequirements =
+    localExtra?.requirements && localExtra.requirements.length > 0
+      ? localExtra.requirements
+      : extraOverride?.requirements ?? [];
+  const customAudiences =
+    localExtra?.targetAudiences && localExtra.targetAudiences.length > 0
+      ? localExtra.targetAudiences
+      : extraOverride?.targetAudiences ?? [];
 
   const details: CourseDetails = {
     description:
@@ -634,6 +905,9 @@ export function useCatalogCourses(): Course[] {
   const [resolvedThumbnails, setResolvedThumbnails] = useState<
     Record<string, string>
   >({});
+  const [serverThumbnails, setServerThumbnails] = useState<
+    Record<string, string>
+  >({});
   const [backendRawCourses, setBackendRawCourses] = useState<
     BackendCourseListItem[]
   >([]);
@@ -707,6 +981,20 @@ export function useCatalogCourses(): Course[] {
   }, [refreshNonce]);
 
   useEffect(() => {
+    let cancelled = false;
+    fetchServerThumbnails()
+      .then((thumbs) => {
+        if (!cancelled) {
+          setServerThumbnails(thumbs);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshNonce]);
+
+  useEffect(() => {
     let disposed = false;
     let createdUrls: string[] = [];
     const mediaKeys = new Set<string>();
@@ -764,8 +1052,12 @@ export function useCatalogCourses(): Course[] {
   }, [backendRawCourses, refreshNonce, stored]);
 
   return useMemo(() => {
+    const mergedThumbnails = {
+      ...serverThumbnails,
+      ...resolvedThumbnails,
+    };
     const backendCourses = backendRawCourses.map((item) => {
-      const course = mapBackendListItemToCourse(item, resolvedThumbnails);
+      const course = mapBackendListItemToCourse(item, mergedThumbnails);
       const stats = backendReviewStats.get(item.id);
       if (!stats) return course;
       return {
@@ -775,7 +1067,7 @@ export function useCatalogCourses(): Course[] {
       };
     });
     const customCourses = stored
-      .map((item, index) => toCatalogCourse(item, index, resolvedThumbnails))
+      .map((item, index) => toCatalogCourse(item, index, mergedThumbnails))
       .filter((item): item is Course => item !== null);
 
     const mergedById = new Map<number, Course>();
@@ -790,7 +1082,13 @@ export function useCatalogCourses(): Course[] {
     }
 
     return Array.from(mergedById.values());
-  }, [backendRawCourses, backendReviewStats, resolvedThumbnails, stored]);
+  }, [
+    backendRawCourses,
+    backendReviewStats,
+    resolvedThumbnails,
+    serverThumbnails,
+    stored,
+  ]);
 }
 
 export function useLocalCatalogCourse(courseId: string): {
@@ -945,6 +1243,8 @@ export function useResolvedCourse(courseId: string): {
     sections: BackendSection[];
     lessonsBySection: Map<number, BackendLesson[]>;
     instructorNameFallback: string;
+    serverExtraDetails: CourseExtraDetails | null;
+    serverThumbnailUrl: string;
   }>({
     courseId: "",
     ready: false,
@@ -953,6 +1253,8 @@ export function useResolvedCourse(courseId: string): {
     sections: [],
     lessonsBySection: new Map(),
     instructorNameFallback: "",
+    serverExtraDetails: null,
+    serverThumbnailUrl: "",
   });
   const [backendThumbState, setBackendThumbState] = useState<{
     courseId: string;
@@ -1039,12 +1341,15 @@ export function useResolvedCourse(courseId: string): {
             sections: [],
             lessonsBySection: new Map(),
             instructorNameFallback: "",
+            serverExtraDetails: null,
+            serverThumbnailUrl: "",
           });
           return;
         }
 
         let sections: BackendSection[] = [];
         const lessonsBySection = new Map<number, BackendLesson[]>();
+        let loadedFromBackend = false;
 
         if (canFetchCurriculum) {
           try {
@@ -1057,8 +1362,53 @@ export function useResolvedCourse(courseId: string): {
                 lessonsBySection.set(sec.maChuongHoc, secLessons);
               }),
             );
+            if (sections.length > 0) {
+              loadedFromBackend = true;
+              saveCourseCurriculumCache(numericId, sections, lessonsBySection);
+            }
           } catch {
             // Backend SectionsController hiện giới hạn GiangVien/Admin
+          }
+        }
+
+        if (sections.length === 0) {
+          const cached = getCourseCurriculumCache(numericId);
+          if (cached) {
+            sections = cached.sections;
+            cached.lessonsBySection.forEach((list, secId) => {
+              lessonsBySection.set(secId, list);
+            });
+          }
+        }
+
+        const serverMeta = await fetchServerCourseMeta(numericId);
+        if (sections.length === 0 && serverMeta && serverMeta.sections.length > 0) {
+          sections = serverMeta.sections;
+          serverMeta.lessonsBySection.forEach((list, secId) => {
+            lessonsBySection.set(secId, list);
+          });
+        }
+
+        if (sections.length > 0) {
+          const localExtra = getCourseExtraDetails(numericId);
+          const localThumbBlob = await getMediaBlob(`media:thumbnail:${numericId}`).catch(
+            () => null,
+          );
+          const compactThumb = localThumbBlob
+            ? await blobToCompactDataUrl(localThumbBlob)
+            : "";
+          if (
+            loadedFromBackend ||
+            !serverMeta ||
+            serverMeta.sections.length === 0 ||
+            (!serverMeta.thumbnailDataUrl && compactThumb)
+          ) {
+            void syncCourseMetaToServer(numericId, {
+              sections,
+              lessonsBySection,
+              extraDetails: localExtra ?? undefined,
+              thumbnailDataUrl: compactThumb || undefined,
+            });
           }
         }
 
@@ -1085,6 +1435,8 @@ export function useResolvedCourse(courseId: string): {
           sections,
           lessonsBySection,
           instructorNameFallback,
+          serverExtraDetails: serverMeta?.extraDetails ?? null,
+          serverThumbnailUrl: serverMeta?.thumbnailDataUrl ?? "",
         });
       } catch {
         if (cancelled) return;
@@ -1096,6 +1448,8 @@ export function useResolvedCourse(courseId: string): {
           sections: [],
           lessonsBySection: new Map(),
           instructorNameFallback: "",
+          serverExtraDetails: null,
+          serverThumbnailUrl: "",
         });
       }
     };
@@ -1116,11 +1470,25 @@ export function useResolvedCourse(courseId: string): {
     : null;
 
   const backendResolvedMedia = useMemo(() => {
-    if (backendThumbState.courseId !== courseId || !backendThumbState.url) {
-      return {};
+    if (backendThumbState.courseId === courseId && backendThumbState.url) {
+      return { [`media:thumbnail:${courseId}`]: backendThumbState.url };
     }
-    return { [`media:thumbnail:${courseId}`]: backendThumbState.url };
-  }, [backendThumbState.courseId, backendThumbState.url, courseId]);
+    if (
+      backendResult.courseId === courseId &&
+      backendResult.serverThumbnailUrl
+    ) {
+      return {
+        [`media:thumbnail:${courseId}`]: backendResult.serverThumbnailUrl,
+      };
+    }
+    return {};
+  }, [
+    backendResult.courseId,
+    backendResult.serverThumbnailUrl,
+    backendThumbState.courseId,
+    backendThumbState.url,
+    courseId,
+  ]);
 
   const mappedBackend = useMemo(() => {
     if (backendResult.courseId !== courseId || !backendResult.detail) {
@@ -1132,6 +1500,7 @@ export function useResolvedCourse(courseId: string): {
       backendResult.sections,
       backendResult.lessonsBySection,
       backendResolvedMedia,
+      backendResult.serverExtraDetails,
     );
     if (!backendResult.instructorNameFallback) return mapped;
     return {

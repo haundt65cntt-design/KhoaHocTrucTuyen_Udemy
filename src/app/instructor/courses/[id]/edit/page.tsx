@@ -53,9 +53,12 @@ import {
 } from "../../../../../lib/media-store";
 import { useAuthSession } from "../../../../../lib/use-auth-session";
 import {
+  blobToCompactDataUrl,
   getCourseExtraDetails,
   INSTRUCTOR_COURSES_EVENT,
+  saveCourseCurriculumCache,
   saveCourseExtraDetails,
+  syncCourseMetaToServer,
   useStoredInstructorCourses,
 } from "../../../../../lib/use-catalog-courses";
 import {
@@ -299,6 +302,23 @@ export default function EditInstructorCoursePage() {
           : [""],
       );
 
+      const lessonsMapForSync = new Map<number, BackendLesson[]>();
+      sectionsWithLessons.forEach((sec) => {
+        lessonsMapForSync.set(sec.maChuongHoc, sec.lessons);
+      });
+      const existingThumbBlob = await getMediaBlob(
+        `media:thumbnail:${courseDetail.maKhoaHoc}`,
+      ).catch(() => null);
+      const compactExistingThumb = existingThumbBlob
+        ? await blobToCompactDataUrl(existingThumbBlob)
+        : "";
+      void syncCourseMetaToServer(courseDetail.maKhoaHoc, {
+        sections: sectionsWithLessons,
+        lessonsBySection: lessonsMapForSync,
+        extraDetails: extraDetails ?? undefined,
+        thumbnailDataUrl: compactExistingThumb || undefined,
+      });
+
       const sectionTitleMap: Record<number, string> = {};
       const lessonDraftMap: Record<
         number,
@@ -384,6 +404,17 @@ export default function EditInstructorCoursePage() {
       previewUrls.forEach((url) => URL.revokeObjectURL(url));
     };
   }, []);
+
+  useEffect(() => {
+    if (!course || isLoading) {
+      return;
+    }
+    const lessonsMap = new Map<number, BackendLesson[]>();
+    sections.forEach((sec) => {
+      lessonsMap.set(sec.maChuongHoc, sec.lessons);
+    });
+    saveCourseCurriculumCache(course.maKhoaHoc, sections, lessonsMap);
+  }, [course, isLoading, sections]);
 
   useEffect(() => {
     if (
@@ -930,10 +961,17 @@ export default function EditInstructorCoursePage() {
       const updatedCourse = await updateCourseApi(courseId, coursePayload);
       if (thumbnailFile) {
         await saveMedia(`media:thumbnail:${courseId}`, thumbnailFile);
+        const compactThumb = await blobToCompactDataUrl(thumbnailFile);
+        if (compactThumb) {
+          await syncCourseMetaToServer(courseId, {
+            thumbnailDataUrl: compactThumb,
+          });
+        }
         setThumbnailFile(null);
         setRemoveLocalThumbnail(false);
       } else if (removeLocalThumbnail) {
         await deleteMedia(`media:thumbnail:${courseId}`).catch(() => {});
+        await syncCourseMetaToServer(courseId, { clearThumbnail: true });
         setRemoveLocalThumbnail(false);
       }
 
@@ -1160,6 +1198,15 @@ export default function EditInstructorCoursePage() {
       }
 
       setSections(workingSections);
+      const syncedLessonsMap = new Map<number, BackendLesson[]>();
+      workingSections.forEach((sec) => {
+        syncedLessonsMap.set(sec.maChuongHoc, sec.lessons);
+      });
+      saveCourseCurriculumCache(courseId, workingSections, syncedLessonsMap);
+      await syncCourseMetaToServer(courseId, {
+        sections: workingSections,
+        lessonsBySection: syncedLessonsMap,
+      });
       setEditingLessonDrafts((prev) => {
         const next = { ...prev };
         workingSections.forEach((sec) => {
