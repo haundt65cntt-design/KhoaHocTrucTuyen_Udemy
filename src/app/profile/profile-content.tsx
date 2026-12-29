@@ -1,12 +1,18 @@
 "use client";
 
-import { type FormEvent, useEffect, useState } from "react";
+import { type ChangeEvent, type FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { getCurrentUser } from "../../lib/auth-api";
-import { saveStudentProfile, type StudentProfile } from "../../lib/profile-store";
+import {
+  fetchServerUserAvatar,
+  fileToCompactImageDataUrl,
+  saveStudentProfile,
+  syncServerUserAvatar,
+  type StudentProfile,
+} from "../../lib/profile-store";
 import { useAuthSession } from "../../lib/use-auth-session";
 import { useProfileStore } from "../../lib/use-profile-store";
-import { getFriendlyApiErrorMessage } from "../../services/api";
+import { ApiRequestError, getFriendlyApiErrorMessage } from "../../services/api";
 import {
   becomeInstructor,
   getUserProfile,
@@ -51,6 +57,7 @@ export default function ProfileContent() {
   const [saveMessage, setSaveMessage] = useState("");
   const [actionError, setActionError] = useState("");
   const [isSaving, setIsSaving] = useState(false);
+  const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
   const [isUpgrading, setIsUpgrading] = useState(false);
   const [upgradeMessage, setUpgradeMessage] = useState("");
 
@@ -62,25 +69,62 @@ export default function ProfileContent() {
     const userId = auth.user.id;
     let cancelled = false;
 
-    getUserProfile()
-      .then((data) => {
+    Promise.all([
+      getUserProfile().then(
+        (data) => ({ ok: true as const, data }),
+        (err: unknown) => ({ ok: false as const, err }),
+      ),
+      fetchServerUserAvatar(userId),
+    ])
+      .then(([profileRes, serverAvatar]) => {
         if (cancelled) return;
-        setBackendProfile(data);
-        setServerLoadError("");
-        setDraft(null);
-        setAvatarUrlInput(null);
-        saveStudentProfile({
-          displayName: data.hoTen,
-          email: data.email,
-          bio: data.gioiThieu ?? "",
-          avatarDataUrl: data.anhDaiDien ?? "",
-        });
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setServerLoadError(
-          getFriendlyApiErrorMessage(err, "Không thể tải hồ sơ từ máy chủ."),
-        );
+
+        if (profileRes.ok) {
+          const data = profileRes.data;
+          setBackendProfile(data);
+          setServerLoadError("");
+          setDraft(null);
+          setAvatarUrlInput(null);
+
+          const preservedAvatar =
+            serverAvatar ||
+            data.anhDaiDien ||
+            (localProfile?.avatarDataUrl?.startsWith("data:image/")
+              ? localProfile.avatarDataUrl
+              : "");
+
+          if (!serverAvatar && preservedAvatar.startsWith("data:image/")) {
+            void syncServerUserAvatar(userId, preservedAvatar);
+          }
+
+          saveStudentProfile({
+            displayName: data.hoTen,
+            email: data.email,
+            bio: data.gioiThieu ?? "",
+            avatarDataUrl: preservedAvatar,
+          });
+        } else {
+          const friendly = getFriendlyApiErrorMessage(
+            profileRes.err,
+            "Không thể tải hồ sơ từ máy chủ.",
+          );
+          if (friendly === "Failed to fetch") {
+            setServerLoadError(
+              "Không kết nối được máy chủ hồ sơ lúc này — bạn vẫn có thể chọn ảnh đại diện và chỉnh sửa thông tin cục bộ.",
+            );
+          } else {
+            setServerLoadError(friendly);
+          }
+          if (serverAvatar) {
+            saveStudentProfile({
+              displayName:
+                localProfile?.displayName || auth.user?.name || "Người dùng Udemy",
+              email: localProfile?.email || auth.user?.email || "",
+              bio: localProfile?.bio ?? "",
+              avatarDataUrl: serverAvatar,
+            });
+          }
+        }
       })
       .finally(() => {
         if (!cancelled) {
@@ -91,7 +135,7 @@ export default function ProfileContent() {
     return () => {
       cancelled = true;
     };
-  }, [auth.status, auth.user]);
+  }, [auth.status, auth.user, localProfile?.avatarDataUrl, localProfile?.bio, localProfile?.displayName, localProfile?.email]);
 
   const isLoadingServer =
     auth.status === "signed-in" &&
@@ -104,7 +148,8 @@ export default function ProfileContent() {
         displayName: backendProfile.hoTen,
         email: backendProfile.email,
         bio: backendProfile.gioiThieu ?? "",
-        avatarDataUrl: backendProfile.anhDaiDien ?? "",
+        avatarDataUrl:
+          localProfile?.avatarDataUrl || backendProfile.anhDaiDien || "",
       }
     : localProfile ?? {
         displayName: auth.user?.name ?? "",
@@ -118,6 +163,7 @@ export default function ProfileContent() {
     avatarUrlInput !== null
       ? avatarUrlInput
       : currentProfile.avatarDataUrl ?? "";
+  const isDataUrlAvatar = currentAvatarUrl.startsWith("data:image/");
   const currentRole =
     backendProfile?.vaiTro ?? auth.user?.role ?? "HocVien";
 
@@ -131,6 +177,80 @@ export default function ProfileContent() {
     setSaveMessage("");
   };
 
+  const handleAvatarFileSelect = async (
+    event: ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+
+    if (!file.type.startsWith("image/")) {
+      setActionError("Vui lòng chọn tệp hình ảnh (JPG, PNG, WebP...).");
+      return;
+    }
+
+    setActionError("");
+    setSaveMessage("");
+    setIsUploadingAvatar(true);
+    try {
+      const compactDataUrl = await fileToCompactImageDataUrl(file, {
+        maxWidth: 360,
+        maxHeight: 360,
+        quality: 0.85,
+      });
+      const updatedProfile: StudentProfile = {
+        ...currentProfile,
+        displayName:
+          currentProfile.displayName.trim() ||
+          auth.user?.name ||
+          "Người dùng Udemy",
+        email: currentProfile.email.trim() || auth.user?.email || "",
+        avatarDataUrl: compactDataUrl,
+      };
+      setAvatarUrlInput(compactDataUrl);
+      setDraft(updatedProfile);
+      saveStudentProfile(updatedProfile);
+      if (auth.status === "signed-in" && auth.user) {
+        await syncServerUserAvatar(auth.user.id, compactDataUrl);
+      }
+      setSaveMessage(
+        "Đã chọn ảnh đại diện mới! Ảnh đã được cập nhật và lưu lại.",
+      );
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : "Không thể xử lý tệp ảnh đã chọn.",
+      );
+    } finally {
+      setIsUploadingAvatar(false);
+    }
+  };
+
+  const handleRemoveAvatar = async () => {
+    setActionError("");
+    setSaveMessage("");
+    const clearedProfile: StudentProfile = {
+      ...currentProfile,
+      displayName:
+        currentProfile.displayName.trim() ||
+        auth.user?.name ||
+        "Người dùng Udemy",
+      email: currentProfile.email.trim() || auth.user?.email || "",
+      avatarDataUrl: "",
+    };
+    setAvatarUrlInput("");
+    setDraft(clearedProfile);
+    try {
+      saveStudentProfile(clearedProfile);
+    } catch {
+      // Bỏ qua nếu chưa có tên/email hợp lệ khi chưa đăng nhập
+    }
+    if (auth.status === "signed-in" && auth.user) {
+      await syncServerUserAvatar(auth.user.id, null);
+    }
+  };
+
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setActionError("");
@@ -139,6 +259,8 @@ export default function ProfileContent() {
     const trimmedName = currentProfile.displayName.trim();
     const trimmedAvatar = currentAvatarUrl.trim();
     const trimmedBio = currentProfile.bio.trim();
+    const isRemoteAvatarUrl = /^https?:\/\/.+/i.test(trimmedAvatar);
+    const isLocalDataUrl = /^data:image\/.+;base64,/i.test(trimmedAvatar);
 
     if (trimmedName && !/\p{L}/u.test(trimmedName)) {
       setActionError("Họ tên phải chứa ít nhất một chữ cái.");
@@ -148,30 +270,34 @@ export default function ProfileContent() {
       setActionError("Họ tên tối đa 100 ký tự.");
       return;
     }
-    if (trimmedAvatar.length > 500) {
-      setActionError("URL ảnh đại diện tối đa 500 ký tự.");
-      return;
-    }
-    if (
-      trimmedAvatar &&
-      !/^https?:\/\/.+/i.test(trimmedAvatar)
-    ) {
-      setActionError("URL ảnh đại diện phải bắt đầu bằng http:// hoặc https://.");
-      return;
+    if (trimmedAvatar && !isLocalDataUrl) {
+      if (trimmedAvatar.length > 500) {
+        setActionError("URL ảnh đại diện tối đa 500 ký tự.");
+        return;
+      }
+      if (!isRemoteAvatarUrl) {
+        setActionError(
+          "URL ảnh đại diện phải bắt đầu bằng http:// hoặc https:// (hoặc dùng nút Chọn ảnh từ máy).",
+        );
+        return;
+      }
     }
     if (trimmedBio.length > 1000) {
       setActionError("Giới thiệu bản thân tối đa 1000 ký tự.");
       return;
     }
 
-    if (auth.status !== "signed-in") {
+    const localSaveTarget: StudentProfile = {
+      ...currentProfile,
+      displayName: trimmedName || auth.user?.name || "Người dùng Udemy",
+      email: currentProfile.email.trim() || auth.user?.email || "",
+      avatarDataUrl: trimmedAvatar,
+      bio: trimmedBio,
+    };
+
+    if (auth.status !== "signed-in" || !auth.user) {
       try {
-        saveStudentProfile({
-          ...currentProfile,
-          displayName: trimmedName,
-          avatarDataUrl: trimmedAvatar,
-          bio: trimmedBio,
-        });
+        saveStudentProfile(localSaveTarget);
         setDraft(null);
         setSaveMessage("Đã lưu hồ sơ cục bộ.");
       } catch (saveError) {
@@ -186,9 +312,14 @@ export default function ProfileContent() {
 
     setIsSaving(true);
     try {
+      saveStudentProfile(localSaveTarget);
+      await syncServerUserAvatar(auth.user.id, trimmedAvatar || null);
+
       const updated = await updateUserProfile({
         hoTen: trimmedName || undefined,
-        anhDaiDien: trimmedAvatar,
+        ...(isRemoteAvatarUrl || trimmedAvatar === ""
+          ? { anhDaiDien: trimmedAvatar }
+          : {}),
         gioiThieu: trimmedBio,
       });
       setBackendProfile(updated);
@@ -198,13 +329,23 @@ export default function ProfileContent() {
         displayName: updated.hoTen,
         email: updated.email,
         bio: updated.gioiThieu ?? "",
-        avatarDataUrl: updated.anhDaiDien ?? "",
+        avatarDataUrl: trimmedAvatar || updated.anhDaiDien || "",
       });
-      setSaveMessage("Đã cập nhật hồ sơ cá nhân lên máy chủ.");
+      setSaveMessage("Đã cập nhật hồ sơ và ảnh đại diện thành công.");
     } catch (err) {
-      setActionError(
-        getFriendlyApiErrorMessage(err, "Không thể cập nhật hồ sơ cá nhân."),
-      );
+      const isNetworkFailure =
+        !(err instanceof ApiRequestError) &&
+        err instanceof Error &&
+        err.message === "Failed to fetch";
+      if (isNetworkFailure) {
+        setSaveMessage(
+          "Đã lưu ảnh đại diện và thông tin hồ sơ trên máy (máy chủ backend tạm thời không phản hồi).",
+        );
+      } else {
+        setActionError(
+          getFriendlyApiErrorMessage(err, "Không thể cập nhật hồ sơ cá nhân."),
+        );
+      }
     } finally {
       setIsSaving(false);
     }
@@ -292,18 +433,31 @@ export default function ProfileContent() {
                 : ""}
             </p>
             <p>
-              Nhập URL ảnh đại diện (tối đa 500 ký tự, định dạng http/https).
+              Chọn ảnh từ máy (JPG, PNG, WebP) hoặc nhập URL ảnh đại diện (tối đa 500 ký tự).
             </p>
-            {currentAvatarUrl ? (
-              <button
-                type="button"
-                className={styles.removeAvatar}
-                style={{ marginLeft: 0, marginTop: 6, paddingLeft: 0 }}
-                onClick={() => handleAvatarUrlChange("")}
-              >
-                Xóa ảnh đại diện
-              </button>
-            ) : null}
+            <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+              <input
+                id="profile-avatar-file"
+                type="file"
+                accept="image/*"
+                className={styles.fileInput}
+                disabled={isUploadingAvatar}
+                onChange={(e) => void handleAvatarFileSelect(e)}
+              />
+              <label htmlFor="profile-avatar-file" className={styles.fileButton}>
+                {isUploadingAvatar ? "Đang xử lý ảnh..." : "Chọn ảnh từ máy"}
+              </label>
+              {currentAvatarUrl ? (
+                <button
+                  type="button"
+                  className={styles.removeAvatar}
+                  style={{ marginTop: 12 }}
+                  onClick={() => void handleRemoveAvatar()}
+                >
+                  Xóa ảnh đại diện
+                </button>
+              ) : null}
+            </div>
           </div>
         </div>
 
@@ -333,14 +487,19 @@ export default function ProfileContent() {
             style={{ background: "#f7f9fa", color: "#6a6f73" }}
           />
 
-          <label htmlFor="profile-avatar-url">URL ảnh đại diện</label>
+          <label htmlFor="profile-avatar-url">
+            URL ảnh đại diện (tùy chọn)
+          </label>
           <input
             id="profile-avatar-url"
-            type="url"
-            maxLength={500}
-            value={currentAvatarUrl}
+            type="text"
+            value={isDataUrlAvatar ? "" : currentAvatarUrl}
             onChange={(event) => handleAvatarUrlChange(event.target.value)}
-            placeholder="https://example.com/avatar.jpg"
+            placeholder={
+              isDataUrlAvatar
+                ? "Đang sử dụng ảnh đã chọn từ máy (dán URL https://... để thay thế)"
+                : "https://example.com/avatar.jpg"
+            }
           />
 
           <label htmlFor="profile-bio">Giới thiệu bản thân</label>

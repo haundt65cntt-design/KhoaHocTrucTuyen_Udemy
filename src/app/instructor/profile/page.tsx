@@ -22,6 +22,12 @@ import {
   Add as AddIcon,
 } from "@mui/icons-material";
 import { ensureUserInAdminStore } from "../../../lib/admin-store";
+import {
+  fetchServerUserAvatar,
+  fileToCompactImageDataUrl,
+  saveStudentProfile,
+  syncServerUserAvatar,
+} from "../../../lib/profile-store";
 import { useAuthSession } from "../../../lib/use-auth-session";
 import { getFriendlyApiErrorMessage } from "../../../services/api";
 import { getUserProfile, updateUserProfile } from "../../../services/users-api";
@@ -65,18 +71,23 @@ export default function InstructorProfilePage() {
   }, []);
 
   useEffect(() => {
-    if (auth.status !== "signed-in") {
+    if (auth.status !== "signed-in" || !auth.user) {
       return;
     }
     let cancelled = false;
-    getUserProfile()
-      .then((serverProfile) => {
+    Promise.all([
+      getUserProfile().catch(() => null),
+      fetchServerUserAvatar(auth.user.id),
+    ])
+      .then(([serverProfile, serverAvatar]) => {
         if (cancelled) return;
+        if (!serverProfile && !serverAvatar) return;
         setProfile((prev) => ({
           ...prev,
-          fullName: serverProfile.hoTen || prev.fullName,
-          bio: serverProfile.gioiThieu ?? prev.bio,
-          avatarImage: serverProfile.anhDaiDien || prev.avatarImage,
+          fullName: serverProfile?.hoTen || prev.fullName,
+          bio: serverProfile?.gioiThieu ?? prev.bio,
+          avatarImage:
+            serverAvatar || serverProfile?.anhDaiDien || prev.avatarImage,
         }));
       })
       .catch(() => {
@@ -85,7 +96,7 @@ export default function InstructorProfilePage() {
     return () => {
       cancelled = true;
     };
-  }, [auth.status, auth.user?.id]);
+  }, [auth.status, auth.user]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     const { name, value } = e.target;
@@ -111,19 +122,72 @@ export default function InstructorProfilePage() {
     }));
   };
 
-  const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      const file = e.target.files[0];
-      const imageUrl = URL.createObjectURL(file);
-      setProfile((prev) => ({ ...prev, avatarImage: imageUrl }));
+  const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setSaveAlert({
+        type: "error",
+        text: "Vui lòng chọn tệp hình ảnh (JPG, PNG, WebP...).",
+      });
+      return;
+    }
+    try {
+      const compactAvatar = await fileToCompactImageDataUrl(file, {
+        maxWidth: 360,
+        maxHeight: 360,
+        quality: 0.85,
+      });
+      setProfile((prev) => {
+        const next = { ...prev, avatarImage: compactAvatar };
+        localStorage.setItem("instructor_profile", JSON.stringify(next));
+        return next;
+      });
+      if (auth.user) {
+        saveStudentProfile({
+          displayName: profile.fullName || auth.user.name || "Giảng viên",
+          email: auth.user.email,
+          bio: profile.bio || "",
+          avatarDataUrl: compactAvatar,
+        });
+        void syncServerUserAvatar(auth.user.id, compactAvatar);
+      }
+      setSaveAlert({
+        type: "success",
+        text: "Đã chọn ảnh đại diện mới! Nhấn \"Lưu thông tin\" để đồng bộ hồ sơ.",
+      });
+    } catch {
+      setSaveAlert({
+        type: "error",
+        text: "Không thể đọc tệp ảnh đại diện đã chọn.",
+      });
     }
   };
 
-  const handleCoverChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      const file = e.target.files[0];
-      const imageUrl = URL.createObjectURL(file);
-      setProfile((prev) => ({ ...prev, coverImage: imageUrl }));
+  const handleCoverChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setSaveAlert({
+        type: "error",
+        text: "Vui lòng chọn tệp hình ảnh (JPG, PNG, WebP...).",
+      });
+      return;
+    }
+    try {
+      const compactCover = await fileToCompactImageDataUrl(file, {
+        maxWidth: 1280,
+        maxHeight: 480,
+        quality: 0.82,
+      });
+      setProfile((prev) => ({ ...prev, coverImage: compactCover }));
+    } catch {
+      setSaveAlert({
+        type: "error",
+        text: "Không thể đọc tệp ảnh bìa đã chọn.",
+      });
     }
   };
 
@@ -133,6 +197,17 @@ export default function InstructorProfilePage() {
     setIsSaving(true);
     try {
       localStorage.setItem("instructor_profile", JSON.stringify(profile));
+      if (auth.user) {
+        saveStudentProfile({
+          displayName: profile.fullName.trim().slice(0, 100) || auth.user.name,
+          email: auth.user.email,
+          bio: profile.bio.trim().slice(0, 1000),
+          avatarDataUrl: profile.avatarImage || "",
+        });
+        if (profile.avatarImage) {
+          await syncServerUserAvatar(auth.user.id, profile.avatarImage);
+        }
+      }
       if (auth.status === "signed-in") {
         const remoteAvatar = /^https?:\/\/.+/i.test(profile.avatarImage.trim())
           ? profile.avatarImage.trim().slice(0, 500)
