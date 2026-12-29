@@ -31,7 +31,7 @@ export default function MyCoursesContent() {
   const checkoutComplete = checkoutParam === "success";
   const { t } = useLanguage();
   const auth = useAuthSession();
-  const courses = useCatalogCourses();
+  const courses = useCatalogCourses({ includeDeleted: true });
   const storedCourses = useStoredInstructorCourses();
   const { store: adminStore } = useAdminStore();
   const { store, error } = useStudentStore();

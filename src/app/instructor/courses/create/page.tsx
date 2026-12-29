@@ -35,9 +35,12 @@ import { saveMedia } from "../../../../lib/media-store";
 import { slugifyVietnamese } from "../../../../lib/admin-store";
 import { useAuthSession } from "../../../../lib/use-auth-session";
 import {
+  blobToCompactDataUrl,
   INSTRUCTOR_COURSES_EVENT,
   INSTRUCTOR_COURSES_KEY,
+  saveCourseCurriculumCache,
   saveCourseExtraDetails,
+  syncCourseMetaToServer,
   type StoredInstructorCourse,
 } from "../../../../lib/use-catalog-courses";
 import {
@@ -52,6 +55,8 @@ import { createCourseApi } from "../../../../services/courses-api";
 import {
   createCourseSection,
   createSectionLesson,
+  type BackendLesson,
+  type BackendSection,
 } from "../../../../services/curriculum-api";
 import {
   uploadAndProcessLessonVideo,
@@ -597,10 +602,18 @@ export default function CreateCoursePage() {
           `media:thumbnail:${courseId}`,
           thumbnailFile,
         ).catch(() => {});
+        const compactThumb = await blobToCompactDataUrl(thumbnailFile);
+        if (compactThumb) {
+          void syncCourseMetaToServer(courseId, {
+            thumbnailDataUrl: compactThumb,
+          });
+        }
         window.dispatchEvent(new Event(INSTRUCTOR_COURSES_EVENT));
       }
 
       let globalLessonOrder = 0;
+      const createdSectionsList: BackendSection[] = [];
+      const createdLessonsMap = new Map<number, BackendLesson[]>();
 
       // Bước 2: Lặp qua từng chương, tạo section để lấy sectionId
       for (let secIndex = 0; secIndex < sections.length; secIndex++) {
@@ -615,6 +628,9 @@ export default function CreateCoursePage() {
           thuTu: secIndex + 1,
         });
         const sectionId = createdSec.maChuongHoc;
+        createdSectionsList.push(createdSec);
+        const sectionLessons: BackendLesson[] = [];
+        createdLessonsMap.set(sectionId, sectionLessons);
 
         // Bước 3: Lặp qua từng bài học thuộc chương đó để lấy lessonId
         for (let lecIndex = 0; lecIndex < sec.lectures.length; lecIndex++) {
@@ -639,6 +655,12 @@ export default function CreateCoursePage() {
             laBaiHocXemThu: Boolean(lec.isPreview),
             batBuocHoanThanh: true,
           });
+          sectionLessons.push(createdLesson);
+          saveCourseCurriculumCache(
+            courseId,
+            createdSectionsList,
+            createdLessonsMap,
+          );
           const lessonId = createdLesson.maBaiHoc;
 
           // Bước 4: Nếu bài học có file video đã chọn, lưu bản dự phòng IndexedDB, upload R2 và kích hoạt process HLS bằng lessonId

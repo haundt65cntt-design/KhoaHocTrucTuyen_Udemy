@@ -10,6 +10,11 @@ import SiteHeader from "../../components/site-header";
 import { useLanguage } from "../../i18n/language-provider";
 import { type Course } from "../../lib/course-catalog";
 import { useAuthSession } from "../../lib/use-auth-session";
+import {
+  fetchServerCatalogMeta,
+  getLocalDeletedCourseIds,
+  INSTRUCTOR_COURSES_EVENT,
+} from "../../lib/use-catalog-courses";
 import { getFriendlyApiErrorMessage } from "../../services/api";
 import {
   getCategories,
@@ -133,12 +138,41 @@ function CourseListingInner({
 
   const [categories, setCategories] = useState<BackendCategory[]>([]);
   const [items, setItems] = useState<BackendCourseListItem[]>([]);
+  const [deletedIds, setDeletedIds] = useState<string[]>([]);
+  const [serverThumbnails, setServerThumbnails] = useState<
+    Record<string, string>
+  >({});
   const [reviewStatsByCourse, setReviewStatsByCourse] = useState<
     Record<number, { average: number; count: number }>
   >({});
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [metaNonce, setMetaNonce] = useState(0);
+
+  useEffect(() => {
+    const refreshMeta = () => setMetaNonce((n) => n + 1);
+    window.addEventListener(INSTRUCTOR_COURSES_EVENT, refreshMeta);
+    window.addEventListener("focus", refreshMeta);
+    return () => {
+      window.removeEventListener(INSTRUCTOR_COURSES_EVENT, refreshMeta);
+      window.removeEventListener("focus", refreshMeta);
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetchServerCatalogMeta()
+      .then((meta) => {
+        if (!active) return;
+        setDeletedIds(meta.deletedIds);
+        setServerThumbnails(meta.thumbnails);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [metaNonce]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -226,24 +260,44 @@ function CourseListingInner({
     );
   }, [categories, selectedCategoryId]);
 
-  const visibleCourses = useMemo(() => {
-    const mapped = items.map((item) =>
-      mapListItemToCourse(
-        item,
+  const { visibleCourses, hiddenCount } = useMemo(() => {
+    const deletedSet = new Set<string>([
+      ...deletedIds,
+      ...getLocalDeletedCourseIds(),
+    ]);
+    const activeItems = items.filter(
+      (item) => !deletedSet.has(String(item.id)),
+    );
+    const mapped = activeItems.map((item) => {
+      const serverThumb = serverThumbnails[`media:thumbnail:${item.id}`];
+      return mapListItemToCourse(
+        serverThumb ? { ...item, thumbnailUrl: serverThumb } : item,
         selectedCategoryId ? selectedCategoryName : undefined,
         reviewStatsByCourse[item.id],
-      ),
-    );
-    if (sortOrder === "price-low") {
-      return [...mapped].sort((a, b) => a.priceAmount - b.priceAmount);
-    }
-    if (sortOrder === "price-high") {
-      return [...mapped].sort((a, b) => b.priceAmount - a.priceAmount);
-    }
-    return mapped;
-  }, [items, reviewStatsByCourse, selectedCategoryId, selectedCategoryName, sortOrder]);
+      );
+    });
+    const sorted =
+      sortOrder === "price-low"
+        ? [...mapped].sort((a, b) => a.priceAmount - b.priceAmount)
+        : sortOrder === "price-high"
+          ? [...mapped].sort((a, b) => b.priceAmount - a.priceAmount)
+          : mapped;
+    return {
+      visibleCourses: sorted,
+      hiddenCount: items.length - activeItems.length,
+    };
+  }, [
+    deletedIds,
+    items,
+    reviewStatsByCourse,
+    selectedCategoryId,
+    selectedCategoryName,
+    serverThumbnails,
+    sortOrder,
+  ]);
 
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_LIMIT));
+  const visibleTotal = Math.max(visibleCourses.length, total - hiddenCount);
+  const totalPages = Math.max(1, Math.ceil(visibleTotal / PAGE_LIMIT));
 
   const handleQueryChange = (nextQuery: string) => {
     setQuery(nextQuery);
@@ -384,7 +438,7 @@ function CourseListingInner({
             <p aria-live="polite">
               {loading
                 ? "Đang tìm kiếm khóa học..."
-                : `Tìm thấy ${total} khóa học`}
+                : `Tìm thấy ${visibleTotal} khóa học`}
             </p>
             {hasActiveFilters && (
               <button
