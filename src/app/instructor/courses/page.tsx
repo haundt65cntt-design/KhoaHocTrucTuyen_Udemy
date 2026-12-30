@@ -35,6 +35,9 @@ import {
 import Link from "next/link";
 import { useAuthSession } from "../../../lib/use-auth-session";
 import {
+  archiveAndDeleteCourse,
+  fetchServerCatalogMeta,
+  getLocalDeletedCourseIds,
   INSTRUCTOR_COURSES_EVENT,
   type StoredInstructorCourse,
 } from "../../../lib/use-catalog-courses";
@@ -44,7 +47,6 @@ import {
   type BackendCategory,
 } from "../../../services/categories-api";
 import {
-  deleteCourseApi,
   getMyCourses,
   submitCourseApi,
   type BackendCourseDetail,
@@ -101,16 +103,29 @@ export default function InstructorCoursesPage() {
 
     let categories: BackendCategory[] = [];
     let backendCourses: BackendCourseDetail[] = [];
+    let serverDeletedIds: string[] = [];
     let loadErr = "";
 
     try {
-      const [catList, myList] = await Promise.all([
+      const [catList, myList, serverMeta] = await Promise.all([
         getCategories().catch(() => []),
         getMyCourses(),
+        fetchServerCatalogMeta().catch(() => ({
+          thumbnails: {},
+          deletedIds: [],
+          deletedCourses: {},
+        })),
       ]);
       categories = catList;
       backendCourses = myList;
+      serverDeletedIds = serverMeta.deletedIds;
     } catch (err) {
+      const serverMeta = await fetchServerCatalogMeta().catch(() => ({
+        thumbnails: {},
+        deletedIds: [],
+        deletedCourses: {},
+      }));
+      serverDeletedIds = serverMeta.deletedIds;
       const message = getFriendlyApiErrorMessage(
         err,
         "Không thể tải danh sách khóa học từ máy chủ.",
@@ -120,6 +135,11 @@ export default function InstructorCoursesPage() {
           ? "Không kết nối được máy chủ API (http://localhost:3001). Đang hiển thị các khóa học lưu cục bộ."
           : message;
     }
+
+    const deletedSet = new Set<string>([
+      ...serverDeletedIds,
+      ...getLocalDeletedCourseIds(),
+    ]);
 
     const catMap = new Map(
       categories.map((cat) => [cat.maDanhMuc, cat.tenDanhMuc]),
@@ -177,7 +197,11 @@ export default function InstructorCoursesPage() {
       localRows = [];
     }
 
-    setCourses([...backendRows, ...localRows]);
+    setCourses(
+      [...backendRows, ...localRows].filter(
+        (row) => !deletedSet.has(String(row.id)),
+      ),
+    );
     setApiError(loadErr);
     setIsLoading(false);
   }, [ownerId]);
@@ -226,7 +250,11 @@ export default function InstructorCoursesPage() {
   };
 
   const handleDelete = async (course: CourseRow) => {
-    if (!confirm(`Bạn có chắc chắn muốn xóa khóa học "${course.title}" không?`)) {
+    if (
+      !confirm(
+        `Bạn có chắc chắn muốn xóa khóa học "${course.title}" không?\n\nKhóa học sẽ không còn hiển thị trên trang chủ và với người chưa mua, nhưng học viên đã mua vẫn có thể tiếp tục học.`,
+      )
+    ) {
       return;
     }
 
@@ -234,33 +262,24 @@ export default function InstructorCoursesPage() {
     setDeletingId(course.id);
 
     try {
-      if (course.source === "backend") {
-        await deleteCourseApi(course.id);
-      } else {
-        const raw = localStorage.getItem("instructor_created_courses");
-        if (raw) {
-          const savedCourses: unknown = JSON.parse(raw);
-          if (Array.isArray(savedCourses)) {
-            localStorage.setItem(
-              "instructor_created_courses",
-              JSON.stringify(
-                savedCourses.filter(
-                  (item) =>
-                    !(
-                      item &&
-                      typeof item === "object" &&
-                      "id" in item &&
-                      String(item.id) === String(course.id)
-                    ),
-                ),
-              ),
-            );
-            window.dispatchEvent(new Event(INSTRUCTOR_COURSES_EVENT));
-          }
-        }
-      }
+      const { softDeletedOnly } = await archiveAndDeleteCourse({
+        courseId: course.id,
+        source: course.source,
+        fallbackMeta: {
+          ownerId: course.ownerId ?? auth.user?.id,
+          ownerEmail: auth.user?.email,
+          title: course.title,
+          category: course.category,
+          instructor: auth.user?.name,
+          priceAmount: course.price,
+        },
+      });
       setCourses((prev) => prev.filter((c) => c.id !== course.id));
-      setToast(`Đã xóa khóa học "${course.title}".`);
+      setToast(
+        softDeletedOnly
+          ? `Đã xóa khóa học "${course.title}" khỏi trang chủ (học viên đã mua vẫn có thể tiếp tục học).`
+          : `Đã xóa khóa học "${course.title}".`,
+      );
     } catch (err) {
       setApiError(
         getFriendlyApiErrorMessage(err, "Không thể xóa khóa học."),

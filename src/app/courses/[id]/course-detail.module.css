@@ -281,6 +281,18 @@
   font-size: 19px;
 }
 
+.previewButtonLocked,
+.previewButtonLocked:disabled {
+  color: #9ca3af;
+  opacity: 0.45;
+  text-decoration: none;
+  cursor: not-allowed;
+}
+
+.previewButtonLocked :global(.MuiSvgIcon-root) {
+  color: #9ca3af;
+}
+
 .lockedVideoHint {
   display: inline-flex;
   align-items: center;
