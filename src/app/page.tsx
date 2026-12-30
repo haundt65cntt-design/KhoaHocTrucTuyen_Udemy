@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import ArrowForwardRoundedIcon from "@mui/icons-material/ArrowForwardRounded";
 import ChevronLeftRoundedIcon from "@mui/icons-material/ChevronLeftRounded";
@@ -17,8 +18,10 @@ import {
   categories,
   categoryMessages,
 } from "../lib/course-catalog";
+import { fetchServerUserAvatar } from "../lib/profile-store";
 import { useAuthSession } from "../lib/use-auth-session";
 import { useCatalogCourses } from "../lib/use-catalog-courses";
+import { useProfileStore } from "../lib/use-profile-store";
 
 type HeroSlide = {
   image: string;
@@ -127,7 +130,41 @@ export default function Home() {
   const [skillPageIndex, setSkillPageIndex] = useState(0);
   const auth = useAuthSession();
   const currentUser = auth.user;
+  const { profile, ready: profileReady } = useProfileStore();
+  const [serverAvatar, setServerAvatar] = useState<{
+    userId: number;
+    url: string;
+  }>({ userId: 0, url: "" });
   const courses = useCatalogCourses();
+
+  useEffect(() => {
+    if (
+      auth.status !== "signed-in" ||
+      !currentUser ||
+      !profileReady ||
+      profile?.avatarDataUrl
+    ) {
+      return;
+    }
+    const uid = currentUser.id;
+    let cancelled = false;
+    fetchServerUserAvatar(uid)
+      .then((url) => {
+        if (!cancelled && url) {
+          setServerAvatar({ userId: uid, url });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [auth.status, currentUser, profile?.avatarDataUrl, profileReady]);
+
+  const welcomeAvatarSrc =
+    profile?.avatarDataUrl ||
+    (currentUser && serverAvatar.userId === currentUser.id
+      ? serverAvatar.url
+      : "");
 
   useEffect(() => {
     document.title = `Udemy | ${t("heroFirst")} ${t("heroSecond")}`;
@@ -198,7 +235,17 @@ export default function Home() {
       {currentUser && (
         <section className="account-welcome" aria-label="Thông tin tài khoản">
           <div className="account-welcome-avatar">
-            {currentUser.name.trim().charAt(0).toUpperCase()}
+            {welcomeAvatarSrc ? (
+              <Image
+                src={welcomeAvatarSrc}
+                alt={currentUser.name}
+                width={64}
+                height={64}
+                unoptimized
+              />
+            ) : (
+              currentUser.name.trim().charAt(0).toUpperCase()
+            )}
           </div>
           <div>
             <h2>Chào mừng trở lại, {currentUser.name}</h2>

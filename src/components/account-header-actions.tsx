@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import ShoppingCartOutlinedIcon from "@mui/icons-material/ShoppingCartOutlined";
 import { useLanguage } from "../i18n/language-provider";
+import { fetchServerUserAvatar } from "../lib/profile-store";
 import { type AuthSessionState, useAuthSession } from "../lib/use-auth-session";
 import { useProfileStore } from "../lib/use-profile-store";
 import styles from "./account-header-actions.module.css";
@@ -23,9 +24,36 @@ export default function AccountHeaderActions({
   const internalAuth = useAuthSession();
   const auth = externalAuth ?? internalAuth;
   const { t } = useLanguage();
-  const { profile } = useProfileStore();
+  const { profile, ready: profileReady } = useProfileStore();
+  const [serverAvatar, setServerAvatar] = useState<{
+    userId: number;
+    url: string;
+  }>({ userId: 0, url: "" });
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (
+      auth.status !== "signed-in" ||
+      !auth.user ||
+      !profileReady ||
+      profile?.avatarDataUrl
+    ) {
+      return;
+    }
+    const uid = auth.user.id;
+    let cancelled = false;
+    fetchServerUserAvatar(uid)
+      .then((url) => {
+        if (!cancelled && url) {
+          setServerAvatar({ userId: uid, url });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [auth.status, auth.user, profile?.avatarDataUrl, profileReady]);
 
   useEffect(() => {
     if (!menuOpen) {
@@ -47,6 +75,11 @@ export default function AccountHeaderActions({
   }, [menuOpen]);
 
   const displayName = profile?.displayName.trim() || auth.user?.name || "";
+  const avatarSrc =
+    profile?.avatarDataUrl ||
+    (auth.user && serverAvatar.userId === auth.user.id
+      ? serverAvatar.url
+      : "");
 
   const handleLogout = async () => {
     if (await auth.onLogout()) {
@@ -93,10 +126,10 @@ export default function AccountHeaderActions({
               aria-expanded={menuOpen}
               onClick={() => setMenuOpen((open) => !open)}
             >
-              {profile?.avatarDataUrl ? (
+              {avatarSrc ? (
                 <Image
                   className={styles.profileAvatarImage}
-                  src={profile.avatarDataUrl}
+                  src={avatarSrc}
                   alt=""
                   width={38}
                   height={38}
