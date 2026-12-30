@@ -1,4 +1,9 @@
-import { API_URL, ApiRequestError, apiRequest } from "./api";
+import {
+  API_URL,
+  ApiRequestError,
+  apiRequest,
+  resolveRuntimeApiBaseUrl,
+} from "./api";
 
 export type CourseSearchParams = {
   keyword?: string;
@@ -97,7 +102,9 @@ export async function searchPublicCourses(
   queryParts.push(`page=${encodeURIComponent(String(page))}`);
   queryParts.push(`limit=${encodeURIComponent(String(limit))}`);
 
-  const response = await fetch(`${API_URL}/courses?${queryParts.join("&")}`, {
+  const response = await fetch(
+    `${resolveRuntimeApiBaseUrl(API_URL)}/courses?${queryParts.join("&")}`,
+    {
     method: "GET",
     headers: { "Content-Type": "application/json" },
     cache: "no-store",

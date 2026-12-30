@@ -31,7 +31,10 @@ import {
 } from "@mui/icons-material";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { saveMedia } from "../../../../lib/media-store";
+import {
+  compressImageToDataUrl,
+  saveMedia,
+} from "../../../../lib/media-store";
 import { slugifyVietnamese } from "../../../../lib/admin-store";
 import { useAuthSession } from "../../../../lib/use-auth-session";
 import {
@@ -84,6 +87,7 @@ interface LectureItem {
   type: "video" | "article";
   isPreview: boolean;
   videoUrl: string;
+  textContent?: string;
   videoFileName?: string;
   videoPreviewUrl?: string;
   videoFile?: File;
@@ -195,6 +199,7 @@ export default function CreateCoursePage() {
           type: "video",
           isPreview: true,
           videoUrl: "",
+          textContent: "",
           videoFileName: "",
           videoPreviewUrl: "",
         },
@@ -489,19 +494,46 @@ export default function CreateCoursePage() {
     try {
       // Bước 1: Tạo khóa học để lấy courseId
       setSaveStatusText("Đang tạo thông tin khóa học...");
+      let resolvedCoverUrl = formData.coverImageUrl.trim() || undefined;
+      if (!resolvedCoverUrl && thumbnailFile) {
+        resolvedCoverUrl = await compressImageToDataUrl(thumbnailFile).catch(
+          () => undefined,
+        );
+      }
       let createdCourse;
       try {
-        createdCourse = await createCourseApi({
-          tenKhoaHoc: title,
-          maDanhMuc: formData.maDanhMuc,
-          duongDan: `${baseSlug}-${Date.now().toString().slice(-4)}`,
-          moTaNgan: formData.description.trim().slice(0, 200) || title,
-          moTaChiTiet: formData.description.trim() || title,
-          anhBia: formData.coverImageUrl.trim() || undefined,
-          giaGoc: origPrice,
-          giaKhuyenMai: salePrice,
-          trinhDo: formData.level,
-        });
+        try {
+          createdCourse = await createCourseApi({
+            tenKhoaHoc: title,
+            maDanhMuc: formData.maDanhMuc,
+            duongDan: `${baseSlug}-${Date.now().toString().slice(-4)}`,
+            moTaNgan: formData.description.trim().slice(0, 200) || title,
+            moTaChiTiet: formData.description.trim() || title,
+            anhBia: resolvedCoverUrl,
+            giaGoc: origPrice,
+            giaKhuyenMai: salePrice,
+            trinhDo: formData.level,
+          });
+        } catch (coverErr) {
+          if (
+            resolvedCoverUrl?.startsWith("data:image/") &&
+            coverErr instanceof ApiRequestError &&
+            coverErr.status === 400
+          ) {
+            createdCourse = await createCourseApi({
+              tenKhoaHoc: title,
+              maDanhMuc: formData.maDanhMuc,
+              duongDan: `${baseSlug}-${Date.now().toString().slice(-4)}`,
+              moTaNgan: formData.description.trim().slice(0, 200) || title,
+              moTaChiTiet: formData.description.trim() || title,
+              giaGoc: origPrice,
+              giaKhuyenMai: salePrice,
+              trinhDo: formData.level,
+            });
+          } else {
+            throw coverErr;
+          }
+        }
       } catch (createErr) {
         const isBackendUnavailable =
           createErr instanceof TypeError ||
@@ -635,7 +667,11 @@ export default function CreateCoursePage() {
               lec.videoUrl && !lec.videoUrl.startsWith("media:")
                 ? lec.videoUrl
                 : undefined,
-            noiDungVanBan: lec.type === "article" ? lecTitle : undefined,
+            noiDungVanBan: lec.textContent?.trim()
+              ? lec.textContent.trim()
+              : lec.type === "article"
+                ? lecTitle
+                : undefined,
             laBaiHocXemThu: Boolean(lec.isPreview),
             batBuocHoanThanh: true,
           });
@@ -1193,7 +1229,7 @@ export default function CreateCoursePage() {
                             sx={{ minWidth: 120 }}
                           >
                             <MenuItem value="video">Video</MenuItem>
-                            <MenuItem value="article">Bài viết</MenuItem>
+                            <MenuItem value="article">Văn bản (Bài viết)</MenuItem>
                           </Select>
                           <TextField
                             size="small"
@@ -1317,6 +1353,33 @@ export default function CreateCoursePage() {
                             <DeleteIcon />
                           </IconButton>
                         </Stack>
+
+                        <TextField
+                          size="small"
+                          multiline
+                          minRows={lecture.type === "article" ? 4 : 2}
+                          fullWidth
+                          sx={{ mt: 1.5 }}
+                          label={
+                            lecture.type === "article"
+                              ? "Nội dung văn bản bài giảng *"
+                              : "Nội dung văn bản / ghi chú bài giảng (tùy chọn)"
+                          }
+                          placeholder={
+                            lecture.type === "article"
+                              ? "Nhập nội dung văn bản chi tiết cho bài giảng này..."
+                              : "Nhập mô tả, tóm tắt hoặc văn bản đính kèm cho video..."
+                          }
+                          value={lecture.textContent ?? ""}
+                          onChange={(e) =>
+                            handleLectureChange(
+                              section.id,
+                              lecture.id,
+                              "textContent",
+                              e.target.value,
+                            )
+                          }
+                        />
                       </Paper>
                     ))}
 

@@ -462,12 +462,9 @@ export async function logoutAuthRequest(): Promise<void> {
 
   try {
     await requestApi("/auth/logout", { method: "POST", token });
+  } catch {
+    // Luôn xóa phiên đăng nhập cục bộ ngay cả khi máy chủ /auth/logout gặp sự cố hoặc không khả dụng
+  } finally {
     clearAccessToken();
-  } catch (error) {
-    if (error instanceof AuthApiError && error.status === 401) {
-      clearAccessToken();
-      return;
-    }
-    throw error;
   }
 }

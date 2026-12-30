@@ -10,6 +10,7 @@ import { useLanguage } from "../../i18n/language-provider";
 import {
   AuthApiError,
   getInstructorReturnPath,
+  loginAuthRequest,
   registerAuthRequest,
 } from "../../lib/auth-api";
 
@@ -26,6 +27,12 @@ export default function SignupForm() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const messageForError = (error: unknown) => {
+    if (
+      error instanceof TypeError ||
+      (error instanceof Error && /failed to fetch/i.test(error.message))
+    ) {
+      return "Không kết nối được tới máy chủ Backend. Vui lòng thử lại sau vài giây.";
+    }
     if (!(error instanceof AuthApiError)) {
       return t("authServerError");
     }
@@ -35,6 +42,12 @@ export default function SignupForm() {
     }
     if (error.code === "VALIDATION_ERROR") {
       return t("authInvalidInput");
+    }
+    if (
+      error.code !== "AUTH_REQUEST_FAILED" &&
+      error.code !== "AUTH_SESSION_INVALID_RESPONSE"
+    ) {
+      return error.code;
     }
 
     return t("authServerError");
@@ -59,8 +72,22 @@ export default function SignupForm() {
         password,
         role: "HocVien",
       });
+      const user = await loginAuthRequest(email, password);
       setPassword("");
-      setStage("success");
+      const instructorReturnPath = getInstructorReturnPath();
+      const destination =
+        instructorReturnPath ??
+        (user.role === "GiangVien"
+          ? "/instructor/courses"
+          : user.role === "Admin"
+            ? "/admin/dashboard"
+            : "/");
+      if (instructorReturnPath) {
+        window.location.assign(destination);
+        return;
+      }
+      router.replace(destination);
+      router.refresh();
     } catch (error) {
       setMessageType("error");
       setMessage(messageForError(error));

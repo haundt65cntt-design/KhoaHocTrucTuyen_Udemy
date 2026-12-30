@@ -2,6 +2,7 @@
 
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import CheckCircleRoundedIcon from "@mui/icons-material/CheckCircleRounded";
 import StarRoundedIcon from "@mui/icons-material/StarRounded";
 import {
@@ -30,6 +31,7 @@ import { canAccessFullCourseContent } from "../../../lib/use-catalog-courses";
 import { useStudentStore } from "../../../lib/use-student-store";
 import type { Course, CourseDetails } from "../../../lib/course-catalog";
 import { ApiRequestError, getFriendlyApiErrorMessage } from "../../../services/api";
+import { getMyOrdersApi } from "../../../services/payments-api";
 import {
   createCourseReviewApi,
   deleteReviewApi,
@@ -114,6 +116,7 @@ export default function CourseLearning({
   resolvedMedia?: Record<string, string>;
 }) {
   const { t } = useLanguage();
+  const router = useRouter();
   const auth = useAuthSession();
   const courseTitle = course.customTitle ?? t(course.titleKey);
   const lessons = useMemo(
@@ -145,10 +148,49 @@ export default function CourseLearning({
     url: string;
   }>({ lessonId: "", url: "" });
 
+  const [isBackendEnrolled, setIsBackendEnrolled] = useState(false);
+  const [checkingEnrollment, setCheckingEnrollment] = useState(false);
+
   const progress = store?.progress.find((item) => item.courseId === course.id);
-  const completedLessonIds = progress?.completedLessonIds ?? [];
+  const completedLessonIds = useMemo(
+    () => progress?.completedLessonIds ?? [],
+    [progress?.completedLessonIds],
+  );
+  const existingCompletedAt = progress?.completedAt;
   const purchaseStatus = getCoursePurchaseStatus(store, course.id);
-  const isEnrolled = purchaseStatus === "approved";
+  const isEnrolled = purchaseStatus === "approved" || isBackendEnrolled;
+
+  useEffect(() => {
+    if (auth.status !== "signed-in" || purchaseStatus === "approved") {
+      return;
+    }
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (cancelled) return;
+      setCheckingEnrollment(true);
+      getMyOrdersApi(1, 50, "DaThanhToan")
+        .then((res) => {
+          if (cancelled) return;
+          const enrolled = (res.items ?? []).some(
+            (order) =>
+              order.trangThai === "DaThanhToan" &&
+              order.chiTietDonHang?.some((item) => item.maKhoaHoc === course.id),
+          );
+          if (enrolled) {
+            setIsBackendEnrolled(true);
+          }
+        })
+        .catch(() => {
+          // Bỏ qua nếu chưa lấy được đơn hàng
+        })
+        .finally(() => {
+          if (!cancelled) setCheckingEnrollment(false);
+        });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [auth.status, course.id, purchaseStatus]);
   const isAuthorOrAdmin = canAccessFullCourseContent(auth.user, course);
   const hasFullLessonAccess = isEnrolled || isAuthorOrAdmin;
   const isInstructorPreviewMode = isAuthorOrAdmin && !isEnrolled;
@@ -417,33 +459,119 @@ export default function CourseLearning({
     };
   }, [activeVodLessonId, canWatchActiveLesson]);
 
+  const updateProgress = useCallback(
+    (nextProgress: CourseProgress) => {
+      try {
+        saveCourseProgress(nextProgress);
+        setActionError("");
+      } catch (saveError) {
+        setActionError(
+          saveError instanceof Error
+            ? saveError.message
+            : "Không thể lưu tiến độ. Vui lòng thử lại.",
+        );
+      }
+    },
+    [],
+  );
+
   const shouldTrackVodProgress = Boolean(
     activeVodLessonId && isEnrolled && !isAuthorOrAdmin,
   );
 
+  useEffect(() => {
+    if (
+      !shouldTrackVodProgress ||
+      !activeLesson ||
+      vodState.lessonId !== activeVodLessonId ||
+      !vodState.playback?.completed ||
+      completedLessonIds.includes(activeLesson.id)
+    ) {
+      return;
+    }
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (cancelled) return;
+      const nextCompletedLessonIds = [...completedLessonIds, activeLesson.id];
+      const isCourseComplete =
+        lessons.length > 0 &&
+        lessons.every((lesson) => nextCompletedLessonIds.includes(lesson.id));
+      updateProgress({
+        courseId: course.id,
+        completedLessonIds: nextCompletedLessonIds,
+        activeLessonId: activeLesson.id,
+        ...(isCourseComplete
+          ? { completedAt: existingCompletedAt ?? new Date().toISOString() }
+          : {}),
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeLesson,
+    activeVodLessonId,
+    completedLessonIds,
+    course.id,
+    existingCompletedAt,
+    lessons,
+    shouldTrackVodProgress,
+    updateProgress,
+    vodState.lessonId,
+    vodState.playback?.completed,
+  ]);
+
   const handleVodProgress = useCallback(
-    (currentTime: number, duration: number) => {
+    (
+      currentTime: number,
+      duration: number,
+      options?: { keepalive?: boolean },
+    ) => {
       if (!shouldTrackVodProgress || !activeVodLessonId) return;
       void saveLessonProgress(activeVodLessonId, {
         currentTime,
         duration,
-      }).catch(() => {});
+        keepalive: options?.keepalive,
+      })
+        .then((res) => {
+          const isDone = Boolean(res?.isCompleted ?? res?.completed);
+          if (
+            isDone &&
+            activeLesson &&
+            !completedLessonIds.includes(activeLesson.id)
+          ) {
+            const nextCompletedLessonIds = [
+              ...completedLessonIds,
+              activeLesson.id,
+            ];
+            const isCourseComplete =
+              lessons.length > 0 &&
+              lessons.every((lesson) =>
+                nextCompletedLessonIds.includes(lesson.id),
+              );
+            updateProgress({
+              courseId: course.id,
+              completedLessonIds: nextCompletedLessonIds,
+              activeLessonId: activeLesson.id,
+              ...(isCourseComplete
+                ? { completedAt: existingCompletedAt ?? new Date().toISOString() }
+                : {}),
+            });
+          }
+        })
+        .catch(() => {});
     },
-    [activeVodLessonId, shouldTrackVodProgress],
+    [
+      activeLesson,
+      activeVodLessonId,
+      completedLessonIds,
+      course.id,
+      existingCompletedAt,
+      lessons,
+      shouldTrackVodProgress,
+      updateProgress,
+    ],
   );
-
-  const updateProgress = (nextProgress: CourseProgress) => {
-    try {
-      saveCourseProgress(nextProgress);
-      setActionError("");
-    } catch (saveError) {
-      setActionError(
-        saveError instanceof Error
-          ? saveError.message
-          : "Không thể lưu tiến độ. Vui lòng thử lại.",
-      );
-    }
-  };
 
   const selectLesson = (lessonId: string) => {
     setSelectedLessonId(lessonId);
@@ -492,12 +620,15 @@ export default function CourseLearning({
       completedLessonIds: nextCompletedLessonIds,
       activeLessonId: activeLesson.id,
       ...(isCourseComplete
-        ? { completedAt: progress?.completedAt ?? new Date().toISOString() }
+        ? { completedAt: existingCompletedAt ?? new Date().toISOString() }
         : {}),
     });
+    if (isCourseComplete) {
+      router.push(`/certificates/${course.id}`);
+    }
   };
 
-  if (!store && !loadError) {
+  if ((!store && !loadError) || checkingEnrollment) {
     return <p className={styles.status} role="status">Đang tải bài học...</p>;
   }
 
@@ -567,6 +698,15 @@ export default function CourseLearning({
                     ? `Sửa đánh giá của bạn (${myCourseReview.soSao}/5 ★)`
                     : "Đánh giá khóa học"}
                 </Button>
+                {percent === 100 && isEnrolled && (
+                  <Link
+                    href={`/certificates/${course.id}`}
+                    className={styles.primaryLink}
+                    style={{ padding: "6px 14px", fontSize: 13 }}
+                  >
+                    Nhận chứng chỉ
+                  </Link>
+                )}
                 {reviewSuccess && (
                   <Typography variant="caption" color="success.main" sx={{ fontWeight: 600 }}>
                     {reviewSuccess}
@@ -612,6 +752,9 @@ export default function CourseLearning({
                   ariaLabel={`Video bài học: ${activeLesson.title}`}
                   onProgress={
                     shouldTrackVodProgress ? handleVodProgress : undefined
+                  }
+                  onEnded={
+                    isEnrolled && !isAuthorOrAdmin ? markComplete : undefined
                   }
                   onError={(message) => setVideoError(message)}
                 />
@@ -720,19 +863,6 @@ export default function CourseLearning({
                 <p>{activeLesson.sectionTitle}</p>
                 <h2>{activeLesson.title}</h2>
               </div>
-              {isEnrolled && (
-                <button
-                  type="button"
-                  className={styles.completeButton}
-                  disabled={completedLessonIds.includes(activeLesson.id)}
-                  onClick={markComplete}
-                >
-                  <CheckCircleRoundedIcon aria-hidden="true" />
-                  {completedLessonIds.includes(activeLesson.id)
-                    ? "Đã hoàn thành"
-                    : "Đánh dấu hoàn thành"}
-                </button>
-              )}
             </div>
 
             <section className={styles.lessonNotes}>
@@ -758,9 +888,24 @@ export default function CourseLearning({
 
       <aside className={styles.curriculum}>
         <h2>Nội dung khóa học</h2>
-        {details.curriculum.map((section, sectionIndex) => (
+        {details.curriculum.map((section, sectionIndex) => {
+          const sectionCompletedCount = section.lessons.filter((_, idx) =>
+            completedLessonIds.includes(`${sectionIndex}-${idx}`),
+          ).length;
+          const sectionPercent =
+            section.lessons.length === 0
+              ? 0
+              : Math.round(
+                  (sectionCompletedCount / section.lessons.length) * 100,
+                );
+          return (
           <section className={styles.section} key={section.title}>
-            <h3>{section.title}</h3>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8 }}>
+              <h3>{section.title}</h3>
+              <span style={{ fontSize: 12, color: sectionPercent === 100 ? "#166534" : "#6a6f73", fontWeight: 600, whiteSpace: "nowrap" }}>
+                {sectionCompletedCount}/{section.lessons.length} · {sectionPercent}%
+              </span>
+            </div>
             {section.lessons.map((title, lessonIndex) => {
               const lessonId = `${sectionIndex}-${lessonIndex}`;
               const lessonMeta = lessons.find((item) => item.id === lessonId);
@@ -791,7 +936,8 @@ export default function CourseLearning({
               );
             })}
           </section>
-        ))}
+          );
+        })}
       </aside>
 
       <Dialog

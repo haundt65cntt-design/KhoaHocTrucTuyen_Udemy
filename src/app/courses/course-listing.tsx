@@ -3,13 +3,21 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
-import { Alert, CircularProgress, Pagination, Stack } from "@mui/material";
+import {
+  Alert,
+  Box,
+  Pagination,
+  Skeleton,
+  Stack,
+} from "@mui/material";
 import CourseCard from "../../components/course-card";
 import SiteFooter from "../../components/site-footer";
 import SiteHeader from "../../components/site-header";
 import { useLanguage } from "../../i18n/language-provider";
 import { type Course } from "../../lib/course-catalog";
+import { getMediaBlob } from "../../lib/media-store";
 import { useAuthSession } from "../../lib/use-auth-session";
+import { mapBackendListItemToCourse } from "../../lib/use-catalog-courses";
 import { getFriendlyApiErrorMessage } from "../../services/api";
 import {
   getCategories,
@@ -42,28 +50,19 @@ function mapListItemToCourse(
   item: BackendCourseListItem,
   categoryName?: string,
   reviewStats?: { average: number; count: number },
+  localThumbnailUrl?: string,
 ): Course {
+  const base = mapBackendListItemToCourse(item);
   const priceAmount =
     typeof item.price === "number" && Number.isFinite(item.price)
       ? Math.max(0, item.price)
       : 0;
-  const initials = item.title
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((word) => word[0]?.toUpperCase() ?? "")
-    .join("");
   const count = reviewStats?.count ?? 0;
   const avg = count > 0 && reviewStats ? reviewStats.average.toFixed(1) : "0.0";
 
   return {
-    id: item.id,
-    ownerId: item.instructor?.id,
-    category: "Lập trình",
-    customCategory: categoryName || "Khóa học trực tuyến",
-    titleKey: "courseWeb",
-    customTitle: item.title,
-    instructor: item.instructor?.fullName || "Giảng viên Udemy",
+    ...base,
+    customCategory: categoryName || base.customCategory,
     rating: avg,
     reviews: String(count),
     students: "0",
@@ -72,10 +71,8 @@ function mapListItemToCourse(
     oldPrice: "",
     priceAmount,
     badge: "",
-    image: item.thumbnailUrl || "/courses/web.jpg",
-    hasCustomThumbnail: Boolean(item.thumbnailUrl),
-    theme: "cover-purple",
-    mark: initials || "UD",
+    image: localThumbnailUrl || base.image,
+    hasCustomThumbnail: Boolean(localThumbnailUrl || base.hasCustomThumbnail),
   };
 }
 
@@ -135,6 +132,9 @@ function CourseListingInner({
   const [items, setItems] = useState<BackendCourseListItem[]>([]);
   const [reviewStatsByCourse, setReviewStatsByCourse] = useState<
     Record<number, { average: number; count: number }>
+  >({});
+  const [localThumbsByCourse, setLocalThumbsByCourse] = useState<
+    Record<number, string>
   >({});
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -226,12 +226,48 @@ function CourseListingInner({
     );
   }, [categories, selectedCategoryId]);
 
+  useEffect(() => {
+    if (items.length === 0) return;
+    let disposed = false;
+    const createdUrls: string[] = [];
+
+    Promise.all(
+      items.map(async (item) => {
+        const blob = await getMediaBlob(`media:thumbnail:${item.id}`).catch(
+          () => null,
+        );
+        if (!blob) return [item.id, ""] as const;
+        const url = URL.createObjectURL(blob);
+        createdUrls.push(url);
+        return [item.id, url] as const;
+      }),
+    )
+      .then((entries) => {
+        if (disposed) {
+          createdUrls.forEach((url) => URL.revokeObjectURL(url));
+          return;
+        }
+        const nextMap: Record<number, string> = {};
+        entries.forEach(([id, url]) => {
+          if (url) nextMap[id] = url;
+        });
+        setLocalThumbsByCourse(nextMap);
+      })
+      .catch(() => {});
+
+    return () => {
+      disposed = true;
+      createdUrls.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, [items]);
+
   const visibleCourses = useMemo(() => {
     const mapped = items.map((item) =>
       mapListItemToCourse(
         item,
         selectedCategoryId ? selectedCategoryName : undefined,
         reviewStatsByCourse[item.id],
+        localThumbsByCourse[item.id],
       ),
     );
     if (sortOrder === "price-low") {
@@ -241,7 +277,14 @@ function CourseListingInner({
       return [...mapped].sort((a, b) => b.priceAmount - a.priceAmount);
     }
     return mapped;
-  }, [items, reviewStatsByCourse, selectedCategoryId, selectedCategoryName, sortOrder]);
+  }, [
+    items,
+    localThumbsByCourse,
+    reviewStatsByCourse,
+    selectedCategoryId,
+    selectedCategoryName,
+    sortOrder,
+  ]);
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_LIMIT));
 
@@ -404,9 +447,50 @@ function CourseListingInner({
           )}
 
           {loading ? (
-            <Stack sx={{ alignItems: "center", justifyContent: "center", py: 6 }}>
-              <CircularProgress size={32} />
-            </Stack>
+            <div className={styles.resultsGrid} aria-busy="true" aria-label="Đang tải danh sách khóa học">
+              {Array.from({ length: 8 }).map((_, idx) => (
+                <Box
+                  key={idx}
+                  sx={{
+                    border: "1px solid #e3e6e8",
+                    borderRadius: "8px",
+                    overflow: "hidden",
+                    bgcolor: "#fff",
+                    display: "flex",
+                    flexDirection: "column",
+                  }}
+                >
+                  <Skeleton
+                    variant="rectangular"
+                    sx={{ width: "100%", height: "auto", aspectRatio: "16 / 9" }}
+                    animation="wave"
+                  />
+                  <Box sx={{ p: 1.75 }}>
+                    <Skeleton width="35%" height={16} animation="wave" />
+                    <Skeleton width="90%" height={22} sx={{ mt: 0.75 }} animation="wave" />
+                    <Skeleton width="70%" height={22} animation="wave" />
+                    <Skeleton width="45%" height={16} sx={{ mt: 0.75 }} animation="wave" />
+                    <Skeleton width="55%" height={16} sx={{ mt: 0.75 }} animation="wave" />
+                    <Stack
+                      direction="row"
+                      sx={{
+                        mt: 1.5,
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                      }}
+                    >
+                      <Skeleton width="32%" height={24} animation="wave" />
+                      <Skeleton
+                        variant="rounded"
+                        width={92}
+                        height={30}
+                        animation="wave"
+                      />
+                    </Stack>
+                  </Box>
+                </Box>
+              ))}
+            </div>
           ) : visibleCourses.length > 0 ? (
             <>
               <div className={styles.resultsGrid}>

@@ -1,4 +1,9 @@
-import { API_URL, VOD_API_URL, apiRequest } from "./api";
+import {
+  API_URL,
+  VOD_API_URL,
+  apiRequest,
+  resolveRuntimeApiBaseUrl,
+} from "./api";
 
 async function vodRequest<T>(
   endpoint: string,
@@ -58,8 +63,22 @@ export type TestR2Response = {
 };
 
 export function resolvePlaybackManifestUrl(manifestUrl: string): string {
+  const baseUrl = resolveRuntimeApiBaseUrl(VOD_API_URL);
+  if (manifestUrl.startsWith("/backend-proxy/")) {
+    return manifestUrl;
+  }
   if (manifestUrl.startsWith("/")) {
-    return `${VOD_API_URL}${manifestUrl}`;
+    return `${baseUrl}${manifestUrl}`;
+  }
+  if (
+    baseUrl === "/backend-proxy" &&
+    (manifestUrl.startsWith(`${VOD_API_URL}/`) ||
+      manifestUrl.startsWith(`${API_URL}/`))
+  ) {
+    const stripped = manifestUrl
+      .replace(VOD_API_URL, "")
+      .replace(API_URL, "");
+    return `/backend-proxy${stripped.startsWith("/") ? stripped : `/${stripped}`}`;
   }
   return manifestUrl;
 }
@@ -75,14 +94,43 @@ export function isHlsUrl(url: string): boolean {
 }
 
 export function isBackendApiUrl(url: string): boolean {
-  if (url.startsWith("/")) {
+  if (url.startsWith("/") || url.startsWith("/backend-proxy/")) {
     return true;
+  }
+
+  if (typeof window !== "undefined") {
+    const origin = window.location.origin;
+    if (
+      url.startsWith(`${origin}/backend-proxy/`) ||
+      url.startsWith(`${origin}/vod/`)
+    ) {
+      return true;
+    }
   }
 
   return (
     url.startsWith(`${VOD_API_URL}/`) ||
-    url === VOD_API_URL
+    url === VOD_API_URL ||
+    url.startsWith(`${API_URL}/`) ||
+    url === API_URL
   );
+}
+
+export function toSafariHlsProxyUrl(
+  url: string,
+  token: string | null,
+): string {
+  let path = url;
+  if (path.startsWith("/backend-proxy/")) {
+    path = path.slice("/backend-proxy".length);
+  } else if (path.startsWith(`${VOD_API_URL}/`)) {
+    path = path.slice(VOD_API_URL.length);
+  } else if (path.startsWith(`${API_URL}/`)) {
+    path = path.slice(API_URL.length);
+  }
+  const cleanPath = path.replace(/^\/+/, "");
+  const query = token ? `?token=${encodeURIComponent(token)}` : "";
+  return `/api/vod-hls/${cleanPath}${query}`;
 }
 
 export async function requestLessonUploadUrl(
@@ -195,6 +243,15 @@ export async function getLessonPlayback(
     },
   );
 
+  const rawCompleted =
+    (raw as { completed?: boolean; isCompleted?: boolean }).completed ??
+    (raw as { isCompleted?: boolean }).isCompleted ??
+    raw.progress?.completed;
+  const rawPercent =
+    (raw as { percentWatched?: number; watchedPercent?: number }).percentWatched ??
+    (raw as { watchedPercent?: number }).watchedPercent ??
+    raw.progress?.percentWatched;
+
   return {
     manifestUrl: raw.manifestUrl ?? raw.playbackUrl ?? null,
     videoStatus: raw.videoStatus ?? "UPLOADING",
@@ -202,8 +259,8 @@ export async function getLessonPlayback(
       raw.lastPositionSec ?? raw.progress?.lastPositionSec ?? 0,
     durationSeconds: raw.durationSeconds ?? raw.duration,
     lessonName: raw.lessonName,
-    percentWatched: raw.progress?.percentWatched,
-    completed: raw.progress?.completed,
+    percentWatched: rawPercent,
+    completed: rawCompleted,
   };
 }
 
@@ -212,6 +269,7 @@ export async function saveLessonProgress(
   input: {
     currentTime: number;
     duration: number;
+    keepalive?: boolean;
   },
 ): Promise<LessonProgressResponse> {
   if (!Number.isFinite(input.duration) || input.duration < 0.1) {
@@ -234,6 +292,7 @@ export async function saveLessonProgress(
     `/vod/lessons/${encodeURIComponent(String(lessonId))}/progress`,
     {
       method: "POST",
+      keepalive: Boolean(input.keepalive),
       body: JSON.stringify({
         currentTime,
         duration,

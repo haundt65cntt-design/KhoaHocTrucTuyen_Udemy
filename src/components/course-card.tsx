@@ -5,8 +5,14 @@ import FavoriteRoundedIcon from "@mui/icons-material/FavoriteRounded";
 import StarRoundedIcon from "@mui/icons-material/StarRounded";
 import { IconButton } from "@mui/material";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useLanguage } from "../i18n/language-provider";
 import { categoryMessages, type Course } from "../lib/course-catalog";
+import {
+  addCourseToCart,
+  getCoursePurchaseStatus,
+} from "../lib/student-store";
+import { useStudentStore } from "../lib/use-student-store";
 
 type CourseCardProps = {
   course: Course;
@@ -20,6 +26,10 @@ export default function CourseCard({
   onToggleFavorite,
 }: CourseCardProps) {
   const { t } = useLanguage();
+  const router = useRouter();
+  const { store } = useStudentStore();
+  const isPurchased = getCoursePurchaseStatus(store, course.id) === "approved";
+  const isInCart = Boolean(store?.cartCourseIds.includes(course.id));
   const title = course.customTitle ?? t(course.titleKey);
   const categoryLabel =
     course.customCategory ??
@@ -75,12 +85,45 @@ export default function CourseCard({
           <p className="student-count">
             {course.students} {t("students")}
           </p>
-          <div className="course-pricing">
-            <strong>{course.price}</strong>
-            {course.oldPrice && <del>{course.oldPrice}</del>}
-          </div>
         </div>
       </Link>
+      <div className="course-card-footer">
+        <div className="course-pricing-stack">
+          <strong>{course.price}</strong>
+          {course.oldPrice && <del>{course.oldPrice}</del>}
+        </div>
+        {isPurchased ? (
+          <button
+            type="button"
+            className="course-add-cart-btn is-owned"
+            onClick={() => router.push(`/learn/${course.id}`)}
+          >
+            Vào học
+          </button>
+        ) : isInCart ? (
+          <button
+            type="button"
+            className="course-add-cart-btn is-in-cart"
+            onClick={() => router.push("/cart")}
+          >
+            Vào giỏ hàng
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="course-add-cart-btn"
+            onClick={() => {
+              try {
+                addCourseToCart(course.id);
+              } catch {
+                // Bỏ qua nếu store chưa sẵn sàng
+              }
+            }}
+          >
+            Thêm vào giỏ
+          </button>
+        )}
+      </div>
       <IconButton
         className="favorite-button"
         aria-label={favorite ? t("favoriteRemove") : t("favoriteAdd")}

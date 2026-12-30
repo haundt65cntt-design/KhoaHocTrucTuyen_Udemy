@@ -1,4 +1,9 @@
-import { API_URL, ApiRequestError, apiRequest } from "./api";
+import {
+  API_URL,
+  ApiRequestError,
+  apiRequest,
+  resolveRuntimeApiBaseUrl,
+} from "./api";
 
 export type BackendReviewUser = {
   maNguoiDung: number;
@@ -51,7 +56,7 @@ export async function getCourseReviewsApi(
   courseId: number | string,
 ): Promise<BackendCourseReview[]> {
   const response = await fetch(
-    `${API_URL}/courses/${encodeURIComponent(String(courseId))}/reviews`,
+    `${resolveRuntimeApiBaseUrl(API_URL)}/courses/${encodeURIComponent(String(courseId))}/reviews`,
     {
       method: "GET",
       headers: { "Content-Type": "application/json" },

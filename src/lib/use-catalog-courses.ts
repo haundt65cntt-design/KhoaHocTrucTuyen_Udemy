@@ -1143,24 +1143,15 @@ export function useResolvedCourse(courseId: string): {
     };
   }, [backendResolvedMedia, backendResult, courseId]);
 
-  if (local.course && local.details) {
-    return {
-      course: local.course,
-      details: local.details,
-      resolvedMedia: local.resolvedMedia,
-      ready: local.ready,
-    };
-  }
-
   const isNumericCandidate =
     Boolean(courseId) && Number.isSafeInteger(numericId) && numericId > 0;
 
   if (isNumericCandidate && backendResult.courseId !== courseId) {
     return {
-      course: staticCourse,
-      details: staticDetails,
-      resolvedMedia: backendResolvedMedia,
-      ready: Boolean(staticCourse && staticDetails),
+      course: null,
+      details: null,
+      resolvedMedia: {},
+      ready: false,
     };
   }
 
@@ -1170,6 +1161,15 @@ export function useResolvedCourse(courseId: string): {
       details: mappedBackend.details,
       resolvedMedia: backendResolvedMedia,
       ready: true,
+    };
+  }
+
+  if (local.course && local.details) {
+    return {
+      course: local.course,
+      details: local.details,
+      resolvedMedia: local.resolvedMedia,
+      ready: local.ready,
     };
   }
 

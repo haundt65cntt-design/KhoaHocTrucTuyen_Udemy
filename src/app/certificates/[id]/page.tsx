@@ -1,41 +1,37 @@
-import type { Metadata } from "next";
-import { notFound } from "next/navigation";
+"use client";
+
 import { Suspense } from "react";
+import { notFound, useParams } from "next/navigation";
 import StudentShell from "../../../components/student-shell";
-import { courses } from "../../../lib/course-catalog";
+import { useResolvedCourse } from "../../../lib/use-catalog-courses";
 import CertificateDetail from "./certificate-detail";
 
-export const metadata: Metadata = {
-  title: "Chứng chỉ hoàn thành | Udemy",
-  description: "Xem và lưu chứng chỉ hoàn thành khóa học demo.",
-};
+function CertificateContentInner() {
+  const params = useParams<{ id: string }>();
+  const id = String(params?.id ?? "");
+  const { course, details, ready } = useResolvedCourse(id);
 
-type CertificatePageProps = {
-  params: Promise<{ id: string }>;
-};
-
-export function generateStaticParams() {
-  return courses.map((course) => ({ id: String(course.id) }));
-}
-
-export default function CertificatePage({ params }: CertificatePageProps) {
-  return (
-    <StudentShell title="Chứng chỉ" printable>
-      <Suspense fallback={<p role="status">Đang tải chứng chỉ...</p>}>
-        <CertificateContent params={params} />
-      </Suspense>
-    </StudentShell>
-  );
-}
-
-async function CertificateContent({ params }: CertificatePageProps) {
-  const { id } = await params;
-  const courseId = Number(id);
-  const course = courses.find((item) => item.id === courseId);
-
-  if (!Number.isSafeInteger(courseId) || !course) {
+  if (!id) {
     notFound();
   }
 
-  return <CertificateDetail course={course} />;
+  if (!ready && (!course || !details)) {
+    return <p role="status">Đang tải chứng chỉ...</p>;
+  }
+
+  if (!course || !details) {
+    notFound();
+  }
+
+  return <CertificateDetail course={course} details={details} />;
+}
+
+export default function CertificatePage() {
+  return (
+    <StudentShell title="Chứng chỉ" printable>
+      <Suspense fallback={<p role="status">Đang tải chứng chỉ...</p>}>
+        <CertificateContentInner />
+      </Suspense>
+    </StudentShell>
+  );
 }

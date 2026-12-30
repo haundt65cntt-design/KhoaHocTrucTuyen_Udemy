@@ -893,7 +893,6 @@ main {
 }
 
 .course-card-link {
-  min-height: 100%;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -988,7 +987,7 @@ main {
 
 .course-details {
   flex: 1;
-  padding: 14px 14px 15px;
+  padding: 14px 14px 6px;
 }
 .course-category { color: #6c36bd; font-size: 9px; font-weight: 700; }
 .course-details h3 {
@@ -1027,6 +1026,58 @@ main {
 .course-pricing { margin-top: 11px; display: flex; align-items: baseline; gap: 8px; }
 .course-pricing strong { color: #252628; font-size: 14px; }
 .course-pricing del { color: #85898c; font-size: 10px; }
+
+.course-card-footer {
+  padding: 8px 14px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.course-pricing-stack {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+
+.course-pricing-stack strong {
+  color: #252628;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.course-pricing-stack del {
+  color: #85898c;
+  font-size: 11px;
+}
+
+.course-add-cart-btn {
+  padding: 7px 11px;
+  border: 1px solid #6c36bd;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #6c36bd;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.course-add-cart-btn:hover {
+  background: #f5f0ff;
+}
+
+.course-add-cart-btn.is-in-cart {
+  background: #6c36bd;
+  color: #ffffff;
+}
+
+.course-add-cart-btn.is-owned {
+  border-color: #2d2f31;
+  color: #2d2f31;
+}
 
 .empty-results {
   min-height: 275px;

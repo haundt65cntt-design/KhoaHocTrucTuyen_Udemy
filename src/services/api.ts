@@ -4,6 +4,13 @@ export const API_URL = (
 export const VOD_API_URL = (
   process.env.NEXT_PUBLIC_VOD_API_URL || API_URL
 ).replace(/\/+$/, "");
+
+export function resolveRuntimeApiBaseUrl(defaultUrl: string = API_URL): string {
+  if (typeof window !== "undefined") {
+    return "/backend-proxy";
+  }
+  return defaultUrl;
+}
 const ACCESS_TOKEN_KEY = "access_token";
 const AUTH_USER_KEY = "auth_user";
 const AUTH_CHANGE_EVENT = "udemy-auth-change";
@@ -107,7 +114,8 @@ export async function apiRequest<T>(
   }
 
   const path = endpoint.startsWith("/") ? endpoint : `/${endpoint}`;
-  const response = await fetch(`${baseUrl}${path}`, {
+  const effectiveBaseUrl = resolveRuntimeApiBaseUrl(baseUrl);
+  const response = await fetch(`${effectiveBaseUrl}${path}`, {
       ...options,
     headers,
   });

@@ -67,18 +67,18 @@
 
 .pageTitle {
   font-family: Georgia, "Times New Roman", serif;
-  font-size: 32px;
+  font-size: 26px;
   font-weight: 700;
-  line-height: 1.2;
+  line-height: 1.25;
   color: #1c1d1f;
 }
 
 .section {
-  margin-top: 28px;
+  margin-top: 24px;
 }
 
 .sectionTitle {
-  font-size: 20px;
+  font-size: 17px;
   font-weight: 700;
   color: #1c1d1f;
 }
@@ -110,20 +110,20 @@
 .fieldBlock label {
   display: block;
   margin-bottom: 6px;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 700;
   color: #1c1d1f;
 }
 
 .countrySelect {
   width: 100%;
-  min-height: 44px;
+  min-height: 40px;
   padding: 0 12px;
   border: 1px solid #6a6f73;
   border-radius: 4px;
   background: #fff;
   color: #1c1d1f;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 500;
 }
 
@@ -144,18 +144,22 @@
 
 .cardPanelHeader {
   width: 100%;
-  min-height: 50px;
-  padding: 12px 16px;
+  min-height: 46px;
+  padding: 10px 16px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   border: 0;
-  border-bottom: 1px solid #d1d7dc;
+  border-bottom: 1px solid #e5e7eb;
   background: #f7f9fa;
-  text-align: left;
   cursor: pointer;
+  text-align: left;
+}
+
+.cardPanelHeader:hover {
+  background: #f1f5f9;
 }
 
 .paymentDivider {
@@ -453,19 +457,63 @@
   top: 24px;
 }
 
+.gatewayList {
+  margin-top: 12px;
+  border: 1px solid #d1d7dc;
+  border-radius: 4px;
+  overflow: hidden;
+  background: #fff;
+}
+
+.gatewayItem + .gatewayItem {
+  border-top: 1px solid #d1d7dc;
+}
+
+.gatewayDesc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #4b5563;
+}
+
+.paypalBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border: 1px solid #cbd5e1;
+  border-radius: 3px;
+  background: #fff;
+  color: #003087;
+  font-size: 11px;
+  font-weight: 800;
+  font-style: italic;
+}
+
+.applePayBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border: 1px solid #1c1d1f;
+  border-radius: 3px;
+  background: #fff;
+  color: #1c1d1f;
+  font-size: 11px;
+  font-weight: 700;
+}
+
 .summaryTitle {
-  font-size: 20px;
+  font-size: 17px;
   font-weight: 700;
   color: #1c1d1f;
-  margin-bottom: 16px;
+  margin-bottom: 14px;
 }
 
 .summaryLine {
-  margin: 10px 0;
+  margin: 8px 0;
   display: flex;
   justify-content: space-between;
   gap: 12px;
-  font-size: 14px;
+  font-size: 13px;
   color: #2d2f31;
 }
 
@@ -474,13 +522,13 @@
 }
 
 .summaryTotal {
-  margin-top: 14px;
-  padding-top: 14px;
+  margin-top: 12px;
+  padding-top: 12px;
   border-top: 1px solid #d1d7dc;
   display: flex;
   justify-content: space-between;
   gap: 12px;
-  font-size: 17px;
+  font-size: 15.5px;
   font-weight: 800;
   color: #1c1d1f;
 }

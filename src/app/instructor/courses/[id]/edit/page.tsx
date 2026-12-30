@@ -47,6 +47,7 @@ import HlsVideoPlayer from "../../../../../components/hls-video-player";
 import InstructorLocalCourseEditForm from "../../../../../components/instructor-local-course-edit-form";
 import { slugifyVietnamese } from "../../../../../lib/admin-store";
 import {
+  compressImageToDataUrl,
   deleteMedia,
   getMediaBlob,
   saveMedia,
@@ -917,8 +918,17 @@ export default function EditInstructorCoursePage() {
       if (moTaChiTiet.trim()) {
         coursePayload.moTaChiTiet = moTaChiTiet.trim();
       }
-      if (anhBia.trim()) {
-        coursePayload.anhBia = anhBia.trim();
+      const fallbackAnhBia = anhBia.trim();
+      let encodedAnhBia: string | undefined;
+      if (thumbnailFile) {
+        encodedAnhBia = await compressImageToDataUrl(thumbnailFile).catch(
+          () => undefined,
+        );
+      }
+      if (encodedAnhBia) {
+        coursePayload.anhBia = encodedAnhBia;
+      } else if (fallbackAnhBia) {
+        coursePayload.anhBia = fallbackAnhBia;
       }
       if (rawGiaGoc !== undefined) {
         coursePayload.giaGoc = rawGiaGoc;
@@ -927,9 +937,34 @@ export default function EditInstructorCoursePage() {
         coursePayload.giaKhuyenMai = rawGiaKhuyenMai;
       }
 
-      const updatedCourse = await updateCourseApi(courseId, coursePayload);
+      let updatedCourse: BackendCourseDetail | undefined;
+      try {
+        updatedCourse = await updateCourseApi(courseId, coursePayload);
+      } catch (updateErr) {
+        if (
+          encodedAnhBia &&
+          updateErr instanceof ApiRequestError &&
+          updateErr.status === 400
+        ) {
+          const retryPayload = { ...coursePayload };
+          if (fallbackAnhBia) {
+            retryPayload.anhBia = fallbackAnhBia;
+          } else {
+            delete retryPayload.anhBia;
+          }
+          updatedCourse = await updateCourseApi(courseId, retryPayload);
+          setActionError(
+            "Máy chủ hiện chỉ nhận URL ảnh bìa công khai (https://...) nên ảnh chọn từ máy chỉ hiển thị trên trình duyệt này.",
+          );
+        } else {
+          throw updateErr;
+        }
+      }
       if (thumbnailFile) {
         await saveMedia(`media:thumbnail:${courseId}`, thumbnailFile);
+        if (updatedCourse?.anhBia?.startsWith("data:image/")) {
+          setAnhBia(updatedCourse.anhBia);
+        }
         setThumbnailFile(null);
         setRemoveLocalThumbnail(false);
       } else if (removeLocalThumbnail) {

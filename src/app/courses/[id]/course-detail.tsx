@@ -10,6 +10,7 @@ import ThumbDownOffAltRoundedIcon from "@mui/icons-material/ThumbDownOffAltRound
 import ThumbUpOffAltRoundedIcon from "@mui/icons-material/ThumbUpOffAltRounded";
 import { Dialog, DialogContent, DialogTitle, IconButton } from "@mui/material";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import AccountHeaderActions from "../../../components/account-header-actions";
 import HlsVideoPlayer from "../../../components/hls-video-player";
 import SiteFooter from "../../../components/site-footer";
@@ -55,6 +56,7 @@ export default function CourseDetail({
   resolvedMedia = {},
 }: CourseDetailProps) {
   const { t } = useLanguage();
+  const router = useRouter();
   const courseTitle = course.customTitle ?? t(course.titleKey);
   const auth = useAuthSession();
   const { store, error: loadError } = useStudentStore();
@@ -190,6 +192,15 @@ export default function CourseDetail({
       return;
     }
     setActionError("Bài học này chưa có video để phát.");
+  };
+
+  const handleBuyNow = () => {
+    const checkoutUrl = `/checkout?courseIds=${encodeURIComponent(String(course.id))}`;
+    if (auth.status !== "signed-in") {
+      router.push(`/login?redirect=${encodeURIComponent(checkoutUrl)}`);
+      return;
+    }
+    router.push(checkoutUrl);
   };
 
   const handleAddToCart = () => {
@@ -1120,10 +1131,9 @@ export default function CourseDetail({
                 <button
                   className={styles.enrollButton}
                   type="button"
-                  disabled={!store}
-                  onClick={handleAddToCart}
+                  onClick={handleBuyNow}
                 >
-                  {isInCart ? "Đã có trong giỏ hàng" : "Thêm vào giỏ hàng"}
+                  Mua ngay
                 </button>
               )}
               {isCourseOwnerOrAdmin ? (
@@ -1134,10 +1144,27 @@ export default function CourseDetail({
                   Chỉnh sửa khóa học
                 </Link>
               ) : (
-                store && (
-                  <Link className={styles.cartLink} href="/cart">
-                    Đi đến giỏ hàng
-                  </Link>
+                !isPurchased && (
+                  <div style={{ display: "grid", gap: "8px", marginTop: "8px" }}>
+                    {store && (
+                      <button
+                        type="button"
+                        className={styles.cartLink}
+                        style={{
+                          width: "100%",
+                          cursor: "pointer",
+                          background: "#fff",
+                        }}
+                        onClick={
+                          isInCart ? () => router.push("/cart") : handleAddToCart
+                        }
+                      >
+                        {isInCart
+                          ? "Đã có trong giỏ hàng · Xem giỏ hàng"
+                          : "Thêm vào giỏ hàng"}
+                      </button>
+                    )}
+                  </div>
                 )
               )}
               {(loadError || actionError) && (

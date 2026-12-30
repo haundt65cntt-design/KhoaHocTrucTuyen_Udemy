@@ -65,6 +65,19 @@ export default function LoginForm() {
         setMessage(t("authAccountInactive"));
       } else if (error instanceof AuthApiError && error.code === "VALIDATION_ERROR") {
         setMessage(t("authInvalidInput"));
+      } else if (
+        error instanceof AuthApiError &&
+        error.code !== "AUTH_REQUEST_FAILED" &&
+        error.code !== "AUTH_SESSION_INVALID_RESPONSE"
+      ) {
+        setMessage(error.code);
+      } else if (
+        error instanceof TypeError ||
+        (error instanceof Error && /failed to fetch/i.test(error.message))
+      ) {
+        setMessage(
+          "Không kết nối được tới máy chủ Backend. Có thể Render đang khởi động lại, vui lòng đợi vài giây rồi bấm Đăng nhập lại.",
+        );
       } else {
         setMessage(t("authServerError"));
       }

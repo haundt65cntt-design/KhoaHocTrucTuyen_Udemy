@@ -17,6 +17,10 @@ import { useAuthSession } from "../../lib/use-auth-session";
 import { useStudentStore } from "../../lib/use-student-store";
 import { getFriendlyApiErrorMessage } from "../../services/api";
 import {
+  getCourseSections,
+  getSectionLessons,
+} from "../../services/curriculum-api";
+import {
   createRefundRequestApi,
   getMyOrdersApi,
   getMyRefundsApi,
@@ -43,6 +47,9 @@ export default function MyCoursesContent() {
   const [backendRefunds, setBackendRefunds] = useState<BackendRefundRecord[]>(
     [],
   );
+  const [backendLessonCounts, setBackendLessonCounts] = useState<
+    Record<number, number>
+  >({});
   const [actionMessage, setActionMessage] = useState("");
   const [actionError, setActionError] = useState("");
 
@@ -54,10 +61,43 @@ export default function MyCoursesContent() {
     Promise.all([
       getMyOrdersApi(1, 50, "DaThanhToan").catch(() => ({ items: [] })),
       getMyRefundsApi(1, 50).catch(() => ({ items: [] })),
-    ]).then(([ordersRes, refundsRes]) => {
+    ]).then(async ([ordersRes, refundsRes]) => {
       if (cancelled) return;
-      setBackendOrders(ordersRes.items ?? []);
+      const orderItems = ordersRes.items ?? [];
+      setBackendOrders(orderItems);
       setBackendRefunds(refundsRes.items ?? []);
+
+      const uniqueCourseIds = Array.from(
+        new Set(
+          orderItems.flatMap((o) =>
+            (o.chiTietDonHang ?? []).map((item) => item.maKhoaHoc),
+          ),
+        ),
+      );
+      if (uniqueCourseIds.length > 0) {
+        const countEntries = await Promise.all(
+          uniqueCourseIds.map(async (courseId) => {
+            try {
+              const sections = await getCourseSections(courseId);
+              const lessonLists = await Promise.all(
+                sections.map((sec) =>
+                  getSectionLessons(sec.maChuongHoc).catch(() => []),
+                ),
+              );
+              const total = lessonLists.reduce(
+                (sum, arr) => sum + arr.length,
+                0,
+              );
+              return [courseId, total] as const;
+            } catch {
+              return [courseId, 0] as const;
+            }
+          }),
+        );
+        if (!cancelled) {
+          setBackendLessonCounts(Object.fromEntries(countEntries));
+        }
+      }
     });
     return () => {
       cancelled = true;
@@ -268,7 +308,10 @@ export default function MyCoursesContent() {
             const details = storedCourse
               ? toCatalogCourseDetails(storedCourse)
               : undefined;
-            const lessonCount = getCourseLessons(course.id, details).length;
+            const localLessonCount = getCourseLessons(course.id, details).length;
+            const backendCount = backendLessonCounts[course.id] ?? 0;
+            const lessonCount =
+              backendCount > 0 ? backendCount : localLessonCount;
             const progress = store.progress.find(
               (item) => item.courseId === course.id,
             );

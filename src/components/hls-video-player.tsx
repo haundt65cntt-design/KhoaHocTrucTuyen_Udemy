@@ -3,7 +3,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import Hls from "hls.js";
 import { getAccessToken } from "../services/api";
-import { isBackendApiUrl, isHlsUrl } from "../services/vod-api";
+import {
+  isBackendApiUrl,
+  isHlsUrl,
+  toSafariHlsProxyUrl,
+} from "../services/vod-api";
 
 export type HlsVideoPlayerProps = {
   src: string;
@@ -12,7 +16,12 @@ export type HlsVideoPlayerProps = {
   ariaLabel?: string;
   initialPositionSec?: number;
   autoPlay?: boolean;
-  onProgress?: (currentTime: number, duration: number) => void;
+  onProgress?: (
+    currentTime: number,
+    duration: number,
+    options?: { keepalive?: boolean },
+  ) => void;
+  onEnded?: () => void;
   onError?: (message: string) => void;
 };
 
@@ -29,6 +38,7 @@ export default function HlsVideoPlayer({
   initialPositionSec = 0,
   autoPlay = false,
   onProgress,
+  onEnded,
   onError,
 }: HlsVideoPlayerProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -36,6 +46,7 @@ export default function HlsVideoPlayer({
   const lastReportedAtRef = useRef<number>(0);
   const restoredPositionRef = useRef<boolean>(false);
   const onProgressRef = useRef(onProgress);
+  const onEndedRef = useRef(onEnded);
   const onErrorRef = useRef(onError);
   const [levelsState, setLevelsState] = useState<{
     src: string;
@@ -53,6 +64,10 @@ export default function HlsVideoPlayer({
   useEffect(() => {
     onProgressRef.current = onProgress;
   }, [onProgress]);
+
+  useEffect(() => {
+    onEndedRef.current = onEnded;
+  }, [onEnded]);
 
   useEffect(() => {
     onErrorRef.current = onError;
@@ -138,7 +153,12 @@ export default function HlsVideoPlayer({
       };
     }
 
-    video.src = src;
+    const playbackSrc =
+      isHlsUrl(src) && isBackendApiUrl(src)
+        ? toSafariHlsProxyUrl(src, getAccessToken())
+        : src;
+
+    video.src = playbackSrc;
     video.load();
     if (autoPlay) {
       void video.play().catch(() => {});
@@ -150,14 +170,58 @@ export default function HlsVideoPlayer({
     };
   }, [autoPlay, src]);
 
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || initialPositionSec <= 0 || restoredPositionRef.current) {
+      return;
+    }
+    if (video.readyState >= 1 && Number.isFinite(video.duration)) {
+      restoredPositionRef.current = true;
+      if (
+        (video.duration === 0 || initialPositionSec < video.duration - 2) &&
+        video.currentTime < 1
+      ) {
+        video.currentTime = initialPositionSec;
+      }
+    }
+  }, [initialPositionSec]);
+
+  useEffect(() => {
+    const flushOnLeave = () => {
+      const video = videoRef.current;
+      if (!video || !onProgressRef.current) return;
+      if (!Number.isFinite(video.duration) || video.duration < 0.1) return;
+      if (video.currentTime <= 0) return;
+      onProgressRef.current(video.currentTime, video.duration, {
+        keepalive: true,
+      });
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        flushOnLeave();
+      }
+    };
+
+    window.addEventListener("pagehide", flushOnLeave);
+    window.addEventListener("beforeunload", flushOnLeave);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      flushOnLeave();
+      window.removeEventListener("pagehide", flushOnLeave);
+      window.removeEventListener("beforeunload", flushOnLeave);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [src]);
+
   const handleLoadedMetadata = () => {
     const video = videoRef.current;
     if (!video) return;
 
-    if (!restoredPositionRef.current) {
+    if (!restoredPositionRef.current && initialPositionSec > 0) {
       restoredPositionRef.current = true;
       if (
-        initialPositionSec > 0 &&
         Number.isFinite(video.duration) &&
         (video.duration === 0 || initialPositionSec < video.duration - 2)
       ) {
@@ -184,10 +248,10 @@ export default function HlsVideoPlayer({
   const reportProgress = (force: boolean) => {
     const video = videoRef.current;
     if (!video || !onProgressRef.current) return;
-    if (!Number.isFinite(video.duration) || video.duration <= 0) return;
+    if (!Number.isFinite(video.duration) || video.duration < 0.1) return;
 
     const now = Date.now();
-    if (!force && now - lastReportedAtRef.current < 5000) {
+    if (!force && now - lastReportedAtRef.current < 10000) {
       return;
     }
 
@@ -230,8 +294,12 @@ export default function HlsVideoPlayer({
         onLoadedMetadata={handleLoadedMetadata}
         onLoadedData={handleLoadedData}
         onTimeUpdate={() => reportProgress(false)}
+        onSeeked={() => reportProgress(true)}
         onPause={() => reportProgress(true)}
-        onEnded={() => reportProgress(true)}
+        onEnded={() => {
+          reportProgress(true);
+          onEndedRef.current?.();
+        }}
         onError={() => {
           const video = videoRef.current;
           if (!video?.getAttribute("src") && !isHlsUrl(src)) {

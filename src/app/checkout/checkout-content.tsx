@@ -66,9 +66,11 @@ export default function CheckoutContent() {
   const { store, error: loadError } = useStudentStore();
 
   const [countryCode, setCountryCode] = useState("VN");
+  const [selectedGateway, setSelectedGateway] = useState<
+    "vnpay" | "paypal" | "applepay"
+  >("vnpay");
   const [vnpayBankCode, setVnpayBankCode] = useState("NCB");
   const [vnpayLocale, setVnpayLocale] = useState<"vn" | "en">("vn");
-  const [copiedCardNumber, setCopiedCardNumber] = useState(false);
 
   const [availableCoupons, setAvailableCoupons] = useState<AvailableCoupon[]>(
     [],
@@ -389,119 +391,165 @@ export default function CheckoutContent() {
             </span>
           </div>
 
-          <div className={styles.cardPanel}>
-            <div className={styles.cardPanelHeader}>
-              <div className={styles.cardHeaderLeft}>
-                <span className={styles.radioCircle} aria-hidden="true">
-                  <span className={styles.radioCircleDot} />
+          <div className={styles.gatewayList}>
+            {/* Cổng 1: VNPAY */}
+            <div className={styles.gatewayItem}>
+              <button
+                type="button"
+                className={styles.cardPanelHeader}
+                aria-expanded={selectedGateway === "vnpay"}
+                onClick={() => {
+                  setSelectedGateway("vnpay");
+                  setActionError("");
+                }}
+              >
+                <div className={styles.cardHeaderLeft}>
+                  <span
+                    className={`${styles.radioCircle}${selectedGateway === "vnpay" ? ` ${styles.radioCircleActive}` : ""}`}
+                    aria-hidden="true"
+                  >
+                    {selectedGateway === "vnpay" && (
+                      <span className={styles.radioCircleDot} />
+                    )}
+                  </span>
+                  <span className={styles.cardMethodTitle}>
+                    <span className={styles.vnpayBadge}>VNPAY</span>
+                    Cổng thanh toán VNPAY
+                  </span>
+                </div>
+                <span className={styles.vnpaySubTag}>
+                  VNPAY-QR · ATM nội địa · Thẻ quốc tế
                 </span>
-                <span className={styles.cardMethodTitle}>
-                  <span className={styles.vnpayBadge}>VNPAY</span>
-                  Cổng thanh toán VNPAY
-                </span>
-              </div>
-              <span className={styles.vnpaySubTag}>VNPAY-QR · ATM nội địa · Thẻ quốc tế</span>
+              </button>
+
+              {selectedGateway === "vnpay" && (
+                <div className={styles.cardPanelBody}>
+                  <div className={styles.cardInputRow}>
+                    <div className={styles.cardField}>
+                      <label htmlFor="vnpay-bank-code">
+                        Phương thức / Ngân hàng trên VNPay
+                      </label>
+                      <select
+                        id="vnpay-bank-code"
+                        className={styles.countrySelect}
+                        value={vnpayBankCode}
+                        onChange={(e) => setVnpayBankCode(e.target.value)}
+                      >
+                        <option value="NCB">Ngân hàng NCB</option>
+                        <option value="">Chọn trực tiếp trên cổng VNPay</option>
+                        <option value="VNPAYQR">Ứng dụng hỗ trợ VNPAY-QR</option>
+                        <option value="VNBANK">
+                          Thẻ ATM / Tài khoản ngân hàng nội địa
+                        </option>
+                        <option value="INTCARD">
+                          Thẻ thanh toán quốc tế (Visa / Mastercard)
+                        </option>
+                      </select>
+                    </div>
+
+                    <div className={styles.cardField}>
+                      <label htmlFor="vnpay-locale">
+                        Ngôn ngữ giao diện VNPay
+                      </label>
+                      <select
+                        id="vnpay-locale"
+                        className={styles.countrySelect}
+                        value={vnpayLocale}
+                        onChange={(e) =>
+                          setVnpayLocale(
+                            e.target.value === "en" ? "en" : "vn",
+                          )
+                        }
+                      >
+                        <option value="vn">Tiếng Việt (vn)</option>
+                        <option value="en">English (en)</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
 
-            <div className={styles.cardPanelBody}>
-              <div className={styles.cardInputRow}>
-                <div className={styles.cardField}>
-                  <label htmlFor="vnpay-bank-code">
-                    Phương thức / Ngân hàng trên VNPay
-                  </label>
-                  <select
-                    id="vnpay-bank-code"
-                    className={styles.countrySelect}
-                    value={vnpayBankCode}
-                    onChange={(e) => setVnpayBankCode(e.target.value)}
+            {/* Cổng 2: PayPal */}
+            <div className={styles.gatewayItem}>
+              <button
+                type="button"
+                className={styles.cardPanelHeader}
+                aria-expanded={selectedGateway === "paypal"}
+                onClick={() => {
+                  setSelectedGateway("paypal");
+                  setActionError("");
+                }}
+              >
+                <div className={styles.cardHeaderLeft}>
+                  <span
+                    className={`${styles.radioCircle}${selectedGateway === "paypal" ? ` ${styles.radioCircleActive}` : ""}`}
+                    aria-hidden="true"
                   >
-                    <option value="NCB">Ngân hàng NCB (Thẻ test Sandbox)</option>
-                    <option value="">Chọn trực tiếp trên cổng VNPay</option>
-                    <option value="VNPAYQR">Ứng dụng hỗ trợ VNPAY-QR</option>
-                    <option value="VNBANK">Thẻ ATM / Tài khoản ngân hàng nội địa</option>
-                    <option value="INTCARD">Thẻ thanh toán quốc tế (Visa / Mastercard)</option>
-                  </select>
+                    {selectedGateway === "paypal" && (
+                      <span className={styles.radioCircleDot} />
+                    )}
+                  </span>
+                  <span className={styles.cardMethodTitle}>
+                    <span className={styles.paypalBadge}>PayPal</span>
+                    PayPal
+                  </span>
                 </div>
+              </button>
 
-                <div className={styles.cardField}>
-                  <label htmlFor="vnpay-locale">Ngôn ngữ giao diện VNPay</label>
-                  <select
-                    id="vnpay-locale"
-                    className={styles.countrySelect}
-                    value={vnpayLocale}
-                    onChange={(e) =>
-                      setVnpayLocale(e.target.value === "en" ? "en" : "vn")
-                    }
+              {selectedGateway === "paypal" && (
+                <div className={styles.cardPanelBody}>
+                  <p className={styles.gatewayDesc}>
+                    Để hoàn tất giao dịch, hệ thống sẽ chuyển hướng bạn đến cổng
+                    thanh toán an toàn của PayPal.
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {/* Cổng 3: Apple Pay */}
+            <div className={styles.gatewayItem}>
+              <button
+                type="button"
+                className={styles.cardPanelHeader}
+                aria-expanded={selectedGateway === "applepay"}
+                onClick={() => {
+                  setSelectedGateway("applepay");
+                  setActionError("");
+                }}
+              >
+                <div className={styles.cardHeaderLeft}>
+                  <span
+                    className={`${styles.radioCircle}${selectedGateway === "applepay" ? ` ${styles.radioCircleActive}` : ""}`}
+                    aria-hidden="true"
                   >
-                    <option value="vn">Tiếng Việt (vn)</option>
-                    <option value="en">English (en)</option>
-                  </select>
+                    {selectedGateway === "applepay" && (
+                      <span className={styles.radioCircleDot} />
+                    )}
+                  </span>
+                  <span className={styles.cardMethodTitle}>
+                    <span className={styles.applePayBadge}> Pay</span>
+                    Apple Pay
+                  </span>
                 </div>
-              </div>
+              </button>
 
-              <div className={styles.vnpayHintBox}>
-                <div className={styles.cardFieldLabelRow} style={{ marginBottom: 8 }}>
-                  <strong style={{ color: "#1c1d1f" }}>
-                    Thông tin thẻ test VNPay Sandbox (Ngân hàng NCB)
-                  </strong>
-                  <button
-                    type="button"
-                    className={styles.fillTestCardBtn}
-                    onClick={() => {
-                      setVnpayBankCode("NCB");
-                      if (typeof navigator !== "undefined" && navigator.clipboard) {
-                        void navigator.clipboard
-                          .writeText("9704198526191432198")
-                          .then(() => {
-                            setCopiedCardNumber(true);
-                            window.setTimeout(() => setCopiedCardNumber(false), 2000);
-                          })
-                          .catch(() => {});
-                      }
-                    }}
-                  >
-                    {copiedCardNumber
-                      ? "Đã sao chép số thẻ!"
-                      : "Chọn NCB & Sao chép số thẻ"}
-                  </button>
+              {selectedGateway === "applepay" && (
+                <div className={styles.cardPanelBody}>
+                  <p className={styles.gatewayDesc}>
+                    Thanh toán nhanh chóng và bảo mật bằng Touch ID hoặc Face ID
+                    qua Apple Pay trên thiết bị tương thích.
+                  </p>
                 </div>
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
-                    gap: "6px 14px",
-                    fontSize: "12.5px",
-                    color: "#1e293b",
-                  }}
-                >
-                  <div>
-                    Ngân hàng: <strong>NCB</strong>
-                  </div>
-                  <div>
-                    Số thẻ: <strong>9704198526191432198</strong>
-                  </div>
-                  <div>
-                    Tên chủ thẻ: <strong>NGUYEN VAN A</strong>
-                  </div>
-                  <div>
-                    Ngày phát hành: <strong>07/15</strong>
-                  </div>
-                  <div>
-                    Mật khẩu OTP: <strong>123456</strong>
-                  </div>
-                </div>
-                <p style={{ marginTop: 8, marginBottom: 0, fontSize: "12px", color: "#475569" }}>
-                  Bấm Thanh toán để chuyển sang cổng VNPay Sandbox, nhập thông tin thẻ trên và quay về trang kết quả tự động.
-                </p>
-              </div>
-
-              {error && (
-                <p className={styles.error} role="alert">
-                  {error}
-                </p>
               )}
             </div>
           </div>
+
+          {error && (
+            <p className={styles.error} style={{ marginTop: 12 }} role="alert">
+              {error}
+            </p>
+          )}
         </section>
 
         <section className={styles.section}>
@@ -633,7 +681,15 @@ export default function CheckoutContent() {
             type="button"
             disabled={isSubmitting || auth.status !== "signed-in"}
             aria-busy={isSubmitting}
-            onClick={() => void handleVnpayCheckout()}
+            onClick={() => {
+              if (total === 0 || selectedGateway === "vnpay") {
+                void handleVnpayCheckout();
+                return;
+              }
+              setActionError(
+                `Cổng thanh toán ${selectedGateway === "paypal" ? "PayPal" : "Apple Pay"} đang được bảo trì trên môi trường thử nghiệm. Vui lòng chọn Cổng thanh toán VNPAY để thanh toán.`,
+              );
+            }}
           >
             <LockOutlinedIcon fontSize="small" />
             <span>
@@ -641,7 +697,13 @@ export default function CheckoutContent() {
                 ? "Đang chuyển sang cổng VNPay..."
                 : total === 0
                   ? "Đăng ký khóa học miễn phí"
-                  : `Thanh toán ${formatPrice(total)} qua VNPay`}
+                  : `Thanh toán ${formatPrice(total)} qua ${
+                      selectedGateway === "vnpay"
+                        ? "VNPAY"
+                        : selectedGateway === "paypal"
+                          ? "PayPal"
+                          : "Apple Pay"
+                    }`}
             </span>
           </button>
 
